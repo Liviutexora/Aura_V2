@@ -2,10 +2,18 @@
 
 namespace App\Providers;
 
+use App\Contracts\PushDnsResolver;
+use App\Contracts\WebPushTransport;
 use App\Models\ProjectEvent;
 use App\Models\ProjectMission;
+use App\Models\SubscriptionEvent;
 use App\Models\User;
+use App\Observers\ProjectEventObserver;
+use App\Observers\SubscriptionEventObserver;
+use App\Services\NativePushDnsResolver;
+use App\Services\NotificationService;
 use App\Services\OpportunityCatalog;
+use App\Services\StandardWebPushTransport;
 use App\Services\UserHeaderStatus;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -20,6 +28,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->bind(PushDnsResolver::class, NativePushDnsResolver::class);
+        $this->app->bind(WebPushTransport::class, StandardWebPushTransport::class);
         // Authentication endpoints use Laravel's numeric throttle middleware.
     }
 
@@ -28,10 +38,25 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        ProjectEvent::observe(ProjectEventObserver::class);
+        SubscriptionEvent::observe(SubscriptionEventObserver::class);
+
+        \Illuminate\Support\Facades\View::composer('profile.settings', function (View $view): void {
+            if (config('notifications.enabled') && auth()->check()) {
+                $view->with('notificationPreference', app(NotificationService::class)->preference(auth()->user()));
+            }
+        });
+
         \Illuminate\Support\Facades\View::composer('components.aura.user-header', function (View $view): void {
             $view->with('headerIndicator', app(UserHeaderStatus::class)->for(auth()->user()));
+            if (config('notifications.enabled') && auth()->check()) {
+                $view->with('notificationState', app(NotificationService::class)->state(auth()->user()));
+            }
         });
         \Illuminate\Support\Facades\View::composer('layouts.project', function (View $view): void {
+            if (config('notifications.enabled')) {
+                return;
+            }
             $view->with('missionAlerts', ProjectEvent::whereHas('project', fn ($q) => $q->where('user_id', auth()->id()))
                 ->where('event_type', 'reminder_sent')->latest('id')->limit(10)->get());
         });
@@ -59,5 +84,10 @@ class AppServiceProvider extends ServiceProvider
 
             return Limit::perMinute(5)->by($adminIdentifier.'|'.$request->ip());
         });
+        RateLimiter::for('notification-state', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()?->id.'|'.$request->ip()));
+        RateLimiter::for('notification-write', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()?->id.'|'.$request->ip()));
+        RateLimiter::for('notification-campaign', fn (Request $request): Limit => Limit::perMinute(10)->by($request->user()?->id.'|'.$request->ip()));
+        RateLimiter::for('push-register', fn (Request $request): Limit => Limit::perMinute(3)->by($request->user()?->id.'|'.$request->ip()));
+        RateLimiter::for('push-write', fn (Request $request): Limit => Limit::perMinute(20)->by($request->user()?->id.'|'.$request->ip()));
     }
 }

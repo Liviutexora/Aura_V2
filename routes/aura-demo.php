@@ -3,7 +3,10 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\EmailVerificationController;
 use App\Http\Controllers\MissionController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\NotificationPreferenceController;
 use App\Http\Controllers\ProjectController;
+use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\PwaController;
 use App\Http\Controllers\ReferralController;
 use App\Http\Controllers\SubscriptionController;
@@ -20,6 +23,18 @@ Route::middleware(['auth', 'active', 'verified:aura.verify-email'])->group(funct
 });
 Route::middleware(['auth', 'active', 'verified:aura.verify-email'])->group(function (): void {
     Route::get('/opportunities', [ProjectController::class, 'catalog'])->name('aura.opportunities');
+    Route::get('/notifications', [NotificationController::class, 'index'])->name('aura.notifications');
+    Route::get('/settings/push/devices', [PushSubscriptionController::class, 'index'])->middleware('throttle:notification-state')->name('aura.push.devices');
+    Route::get('/push/public-key', [PushSubscriptionController::class, 'publicKey'])->middleware('throttle:notification-state')->name('aura.push.public-key');
+    Route::post('/push/subscriptions', [PushSubscriptionController::class, 'store'])->middleware('throttle:push-register')->name('aura.push.store');
+    Route::post('/push/subscriptions/{subscription}/confirm', [PushSubscriptionController::class, 'confirm'])->whereUuid('subscription')->middleware('throttle:push-write')->name('aura.push.confirm');
+    Route::delete('/push/subscriptions/{subscription}', [PushSubscriptionController::class, 'destroy'])->whereUuid('subscription')->middleware('throttle:push-write')->name('aura.push.destroy');
+    Route::patch('/settings/push/preferences', [PushSubscriptionController::class, 'preferences'])->middleware('throttle:push-write')->name('aura.push.preferences');
+    Route::get('/notifications/count', [NotificationController::class, 'count'])->middleware('throttle:notification-state')->name('aura.notifications.count');
+    Route::patch('/notifications/read-all', [NotificationController::class, 'readAll'])->middleware('throttle:notification-write')->name('aura.notifications.read-all');
+    Route::patch('/notifications/{notification}/read', [NotificationController::class, 'read'])->whereUuid('notification')->middleware('throttle:notification-write')->name('aura.notifications.read');
+    Route::get('/notifications/{notification}/open', [NotificationController::class, 'open'])->whereUuid('notification')->name('aura.notifications.open');
+    Route::patch('/settings/notifications', [NotificationPreferenceController::class, 'update'])->middleware('throttle:notification-write')->name('aura.notifications.preferences');
     Route::get('/opportunities/{opportunity}', [ProjectController::class, 'opportunity'])->whereNumber('opportunity')->name('aura.opportunities.show');
     Route::post('/opportunities/{opportunity}/projects', [ProjectController::class, 'accept'])->name('aura.projects.accept');
     Route::get('/projects', [ProjectController::class, 'index'])->name('aura.projects');

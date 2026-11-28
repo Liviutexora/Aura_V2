@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\NotificationCampaignController;
 use App\Http\Controllers\Admin\ProjectCatalogController;
 use App\Http\Controllers\Admin\ProjectOperationsController;
 use App\Http\Controllers\Admin\SubscriptionAdminController;
@@ -15,9 +16,9 @@ Blade::anonymousComponentPath(resource_path('views/admin/components'), 'aura-adm
 
 $auraAdminDemoPages = [
     'levels', 'xprules', 'achievements', 'transactions', 'commissions', 'payouts',
-    'referrals', 'referral-rules', 'conversions', 'links', 'events', 'notifications', 'announcements',
+    'referrals', 'referral-rules', 'conversions', 'links', 'events', 'announcements',
     'messageTemplates', 'plans', 'audit', 'analytics', 'financial-reports', 'activity', 'gamification',
-    'progress', 'wallet', 'integrations', 'integration-config', 'delivery-log', 'roles', 'settings',
+    'progress', 'wallet', 'integrations', 'integration-config', 'roles', 'settings',
 ];
 $auraAdminDemoRoutePattern = implode('|', array_map(static fn (string $page): string => preg_quote($page, '/'), $auraAdminDemoPages));
 
@@ -122,7 +123,14 @@ Route::prefix('admin')->name('aura.admin.')->middleware(['auth', 'active', 'supe
     Route::get('/conversions', static fn () => $loadAuraAdminDemo('conversions'))->name('conversions');
     Route::get('/links', static fn () => $loadAuraAdminDemo('links'))->name('links');
     Route::get('/events', static fn () => $loadAuraAdminDemo('events'))->name('events');
-    Route::get('/notifications', static fn () => $loadAuraAdminDemo('notifications'))->name('notifications');
+    Route::get('/notifications', [NotificationCampaignController::class, 'index'])->name('notifications');
+    Route::get('/notifications/create', [NotificationCampaignController::class, 'create'])->name('notifications.create');
+    Route::post('/notifications', [NotificationCampaignController::class, 'store'])->middleware('throttle:notification-campaign')->name('notifications.store');
+    Route::get('/notifications/{campaign}', [NotificationCampaignController::class, 'show'])->whereUuid('campaign')->name('notifications.show');
+    Route::patch('/notifications/{campaign}', [NotificationCampaignController::class, 'update'])->whereUuid('campaign')->middleware('throttle:notification-campaign')->name('notifications.update');
+    Route::post('/notifications/{campaign}/preview', [NotificationCampaignController::class, 'preview'])->whereUuid('campaign')->middleware('throttle:notification-campaign')->name('notifications.preview');
+    Route::post('/notifications/{campaign}/publish', [NotificationCampaignController::class, 'publish'])->whereUuid('campaign')->middleware('throttle:notification-campaign')->name('notifications.publish');
+    Route::post('/notifications/{campaign}/cancel', [NotificationCampaignController::class, 'cancel'])->whereUuid('campaign')->middleware('throttle:notification-campaign')->name('notifications.cancel');
     Route::get('/announcements', static fn () => $loadAuraAdminDemo('announcements'))->name('announcements');
     Route::get('/messageTemplates', static fn () => $loadAuraAdminDemo('messageTemplates'))->name('messageTemplates');
     Route::get('/plans', [SubscriptionAdminController::class, 'index'])->name('plans');
@@ -145,7 +153,7 @@ Route::prefix('admin')->name('aura.admin.')->middleware(['auth', 'active', 'supe
     Route::get('/wallet', static fn () => $loadAuraAdminDemo('wallet'))->name('wallet');
     Route::get('/integrations', static fn () => $loadAuraAdminDemo('integrations'))->name('integrations');
     Route::get('/integration-config', static fn () => $loadAuraAdminDemo('integration-config'))->name('integration-config');
-    Route::get('/delivery-log', static fn () => $loadAuraAdminDemo('delivery-log'))->name('delivery-log');
+    Route::get('/delivery-log', [NotificationCampaignController::class, 'log'])->name('delivery-log');
     Route::get('/roles', static fn () => $loadAuraAdminDemo('roles'))->name('roles');
     Route::get('/settings', static fn () => $loadAuraAdminDemo('settings'))->name('settings');
     Route::get('/{entity}/{recordId}/{mode?}', static fn (string $entity, string $recordId, ?string $mode = null) => $loadAuraAdminDemo($entity, $recordId, $mode))

@@ -20,6 +20,8 @@
 <script>window.AURA_ADMIN_ASSET_BASE = @json(asset('assets/admin')); window.AURA_ADMIN_INITIAL_ROUTE = @json($demoPage ?? 'dashboard'); window.AURA_ADMIN_SERVER_RENDERED = @json($auraAdminServerRendered ?? false); window.AURA_ADMIN_DEMO = @json($auraAdminDemo ?? false); window.AURA_USER_DASHBOARD_URL = @json(route('aura.dashboard'));</script>
 @php
 $adminRealRouteMap = [
+    'notifications' => ['index' => route('aura.admin.notifications'), 'create' => route('aura.admin.notifications.create'), 'show' => route('aura.admin.notifications.show', ['campaign' => '__AURA_RECORD__'])],
+    'delivery-log' => ['index' => route('aura.admin.delivery-log')],
     'subscriptions' => ['index' => route('aura.admin.subscriptions')],
     'promo-codes' => ['index' => route('aura.admin.promo-codes')],
     'dashboard' => ['index' => route('aura.admin.dashboard')],
@@ -34,9 +36,9 @@ $adminRealRouteMap = [
 ];
 $demoAdminRouteNames = [
     'levels', 'xprules', 'achievements', 'transactions', 'commissions', 'payouts',
-    'referrals', 'referral-rules', 'conversions', 'links', 'events', 'notifications', 'announcements',
+    'referrals', 'referral-rules', 'conversions', 'links', 'events', 'announcements',
     'messageTemplates', 'plans', 'audit', 'analytics', 'financial-reports', 'activity', 'gamification',
-    'progress', 'wallet', 'integrations', 'integration-config', 'delivery-log', 'roles', 'settings',
+    'progress', 'wallet', 'integrations', 'integration-config', 'roles', 'settings',
 ];
 foreach ($demoAdminRouteNames as $demoAdminRouteName) {
     $adminRealRouteMap[$demoAdminRouteName] = [

@@ -31,6 +31,9 @@ Schedule::call(function (): void {
 
 Schedule::command('auth:clear-resets')->everyFifteenMinutes();
 
+Schedule::command('notifications:process --sync')->everyMinute()->withoutOverlapping(10);
+Schedule::command('webpush:process')->everyMinute()->withoutOverlapping(10);
+
 Artisan::command('memberships:expire', function (MembershipService $service): void {
     $service->closeExpired();
 })->purpose('Înregistrează expirările perioadelor de abonament');

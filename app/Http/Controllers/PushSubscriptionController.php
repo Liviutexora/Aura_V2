@@ -1,0 +1,73 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Requests\RegisterPushSubscriptionRequest;
+use App\Models\NotificationPreference;
+use App\Models\PushSubscription;
+use App\Models\User;
+use App\Services\PushSubscriptionService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class PushSubscriptionController extends Controller
+{
+    public function index(Request $request, PushSubscriptionService $service): JsonResponse
+    {
+        $devices = PushSubscription::where('user_id', $request->user()->id)
+            ->orderByRaw("case when status in ('active', 'pending') then 0 else 1 end")->latest('last_seen_at')->limit(30)->get()
+            ->map(function (PushSubscription $device) use ($request, $service): array {
+                $current = hash_equals($device->session_fingerprint, $service->sessionFingerprint($request->session()->getId()));
+                $active = $service->eligible($device, $request->user());
+
+                return ['id' => $device->id, 'endpoint_hash' => $device->endpoint_hash, 'status' => $active ? 'active' : ($device->status === 'active' ? 'reauthorization_required' : $device->status),
+                    'key_id' => $device->key_id, 'binding_id' => $current && $active ? $device->binding_id : null,
+                    'last_seen_at' => $device->last_seen_at->toIso8601String(), 'expires_at' => $device->expires_at->toIso8601String()];
+            });
+
+        return response()->json(['enabled' => $service->enabled(), 'devices' => $devices,
+            'push_enabled' => (bool) NotificationPreference::where('user_id', $request->user()->id)->value('push_enabled')]);
+    }
+
+    public function publicKey(PushSubscriptionService $service): JsonResponse
+    {
+        $service->requireConfigured();
+
+        return response()->json(['public_key' => config('webpush.vapid.public_key'), 'key_id' => config('webpush.vapid.key_id')]);
+    }
+
+    public function store(RegisterPushSubscriptionRequest $request, PushSubscriptionService $service): JsonResponse
+    {
+        $device = $service->register($request, $request->validated());
+
+        return response()->json(['id' => $device->id, 'binding_id' => $device->binding_id, 'status' => $device->status,
+            'challenge_expires_at' => $device->challenge_expires_at?->toIso8601String()], 201);
+    }
+
+    public function confirm(Request $request, PushSubscriptionService $service, string $subscription): JsonResponse
+    {
+        $data = $request->validate(['challenge' => ['required', 'string', 'size:64', 'regex:/\A[0-9a-f]+\z/D']]);
+        $service->confirm($request, $subscription, $data['challenge']);
+
+        return response()->json(['status' => 'active']);
+    }
+
+    public function destroy(Request $request, PushSubscriptionService $service, string $subscription): JsonResponse
+    {
+        $service->revoke($request->user(), $subscription);
+
+        return response()->json(['status' => 'revoked']);
+    }
+
+    public function preferences(Request $request): JsonResponse
+    {
+        $data = $request->validate(['push_enabled' => ['required', 'boolean']]);
+        DB::transaction(function () use ($request, $data): void {
+            User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
+            NotificationPreference::firstOrCreate(['user_id' => $request->user()->id])->update($data);
+        }, 3);
+
+        return response()->json($data);
+    }
+}

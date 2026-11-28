@@ -7,6 +7,7 @@ use App\Notifications\ResetAccountPassword;
 use App\Services\AccountMail;
 use App\Services\EmailVerificationCodes;
 use App\Services\LoginAttempts;
+use App\Services\PushSubscriptionService;
 use Closure;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Database\Eloquent\Builder;
@@ -221,6 +222,7 @@ class AuthController extends Controller
 
     public function logout(Request $request): RedirectResponse
     {
+        app(PushSubscriptionService::class)->revokeSession($request->user(), $request->session()->getId());
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();

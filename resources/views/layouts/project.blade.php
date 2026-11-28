@@ -4,5 +4,7 @@
 @if($errors->any())<div class="notice" role="alert">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
 @yield('project-content')
 <footer class="footer"><span><svg class="aura-svg aura-svg-crown" aria-hidden="true"><use href="{{ asset('assets/aura/icons.svg') }}#crown"></use></svg> Aura · Descoperă oportunități. Câștigă mai mult.</span><span>Câștigurile sunt condiționate și nu sunt garantate.</span></footer></main>
+@unless(config('notifications.enabled'))
 <dialog id="mission-alerts"><button type="button" class="dialog-close" onclick="this.closest('dialog').close()">✕</button><h2>Notificările tale</h2>@forelse($missionAlerts as $alert)<p><a href="{{ route('aura.missions.show',$alert->mission_id) }}">{{ $alert->metadata['title'] ?? 'Memento misiune' }}</a> · {{ $alert->occurred_at->timezone(auth()->user()->profile?->timezone ?: 'Europe/Bucharest')->format('d.m.Y H:i') }}</p>@empty<p>Nu ai mementouri livrate.</p>@endforelse</dialog>
+@endunless
 @endsection

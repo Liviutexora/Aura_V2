@@ -64,6 +64,7 @@ self.addEventListener('activate', (event) => {
             .map((key) => caches.delete(key)));
 
         if (RETIRE) {
+            await clearPushState();
             await self.registration.unregister();
         }
     })());
@@ -106,3 +107,167 @@ async function offlineResponse() {
         {status: 503, headers: {'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store'}},
     );
 }
+
+
+const PUSH_ENABLED = __AURA_PUSH_ENABLED__;
+const PUSH_DATABASE = 'aura-push-v1';
+let pushState;
+let pushWork = Promise.resolve();
+
+function serializePush(task) {
+    const work = pushWork.then(task);
+    pushWork = work.catch(() => {});
+    return work;
+}
+
+async function bindingStore(value = undefined) {
+    try {
+        const database = await new Promise((resolve, reject) => {
+            const request = indexedDB.open(PUSH_DATABASE, 1);
+            request.onupgradeneeded = () => request.result.createObjectStore('state');
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(new Error('binding_storage'));
+        });
+        return await new Promise((resolve, reject) => {
+            const transaction = database.transaction('state', value === undefined ? 'readonly' : 'readwrite');
+            const store = transaction.objectStore('state');
+            const request = value === undefined ? store.get('binding') : (value === null ? store.delete('binding') : store.put(value, 'binding'));
+            let result;
+            request.onsuccess = () => { result = request.result; };
+            transaction.oncomplete = () => { database.close(); resolve(result ?? null); };
+            transaction.onerror = () => { database.close(); reject(new Error('binding_storage')); };
+        });
+    } catch { return null; }
+}
+
+async function readBinding() {
+    if (pushState === undefined) pushState = await bindingStore();
+    return pushState;
+}
+
+async function saveBinding(value) {
+    pushState = value;
+    await bindingStore(value);
+}
+
+async function clearPushState() {
+    await saveBinding(null);
+    try { await self.navigator.clearAppBadge?.(); } catch {}
+    for (const notification of await self.registration.getNotifications()) {
+        if (notification.tag?.startsWith('aura-')) notification.close();
+    }
+}
+
+function isPushClient(source) {
+    if (!source?.url) return false;
+    const url = new URL(source.url);
+    return url.origin === self.location.origin && !/^\/(?:admin|login|register|reset-password|forgot-password|verify-email)(?:\/|$)/.test(url.pathname);
+}
+
+function isUuid(value) {
+    return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
+async function applyPushBadge(state, data) {
+    if (!Number.isSafeInteger(data.state_version) || data.state_version < state.version
+        || !Number.isSafeInteger(data.unread_count) || data.unread_count < 0) return;
+    await saveBinding({binding_id:state.binding_id, version:data.state_version});
+    try {
+        if (data.unread_count === 0) await self.navigator.clearAppBadge?.();
+        else await self.navigator.setAppBadge?.(data.unread_count);
+    } catch {}
+}
+
+self.addEventListener('message', event => {
+    if (!isPushClient(event.source)) return;
+    if (event.data?.type === 'AURA_PUSH_CAPABILITIES') {
+        event.ports[0]?.postMessage({version:1, enabled:PUSH_ENABLED && !RETIRE});
+        return;
+    }
+    event.waitUntil(serializePush(async () => {
+        const data = event.data || {};
+        if (data.type === 'AURA_PUSH_CLEAR') { await clearPushState(); return; }
+        if (!PUSH_ENABLED || RETIRE) return;
+        const state = await readBinding();
+        if (data.type === 'AURA_PUSH_BIND' && isUuid(data.binding_id)) {
+            if (state?.binding_id !== data.binding_id) await saveBinding({binding_id:data.binding_id, version:0});
+        }
+        if (data.type === 'AURA_PUSH_STATE' && state?.binding_id === data.binding_id) await applyPushBadge(state, data);
+    }));
+});
+
+self.addEventListener('push', event => {
+    if (RETIRE || !PUSH_ENABLED) return;
+    event.waitUntil(serializePush(async () => {
+        let data;
+        try { data = event.data?.json(); } catch {}
+        const state = await readBinding();
+        const valid = data?.schema_version === 1 && isUuid(data.binding_id) && state?.binding_id === data.binding_id;
+        const challenge = data?.schema_version === 1 && data.type === 'challenge' && isUuid(data.binding_id)
+            && isUuid(data.subscription_id) && /^[0-9a-f]{64}$/.test(data.challenge || '');
+        let url = '/notifications';
+        const notificationId = valid && data.type === 'notification' && isUuid(data.notification_id) ? data.notification_id : null;
+        if (notificationId && data.url === '/notifications/' + notificationId + '/open') url = data.url;
+        if (challenge) url = '/settings';
+        await self.registration.showNotification('AURA', {
+            body:challenge ? 'Confirmă activarea notificărilor în pagina Setări AURA.' : 'Ai o notificare nouă în AURA.',
+            icon:'/assets/aura/pwa/icon-192.png', badge:'/assets/aura/pwa/icon-192.png',
+            tag:notificationId ? 'aura-' + notificationId : 'aura-generic',
+            data:{url, binding_id: valid || challenge ? data.binding_id : null},
+        });
+        if (notificationId) await applyPushBadge(state, data);
+        if (challenge) {
+            const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+            for (const client of windows) {
+                const target = new URL(client.url);
+                if (target.origin === self.location.origin && target.pathname === '/settings') {
+                    client.postMessage({type:'AURA_PUSH_CHALLENGE', subscription_id:data.subscription_id,
+                        binding_id:data.binding_id, challenge:data.challenge});
+                }
+            }
+        }
+    }));
+});
+
+async function navigatePushWindow(client, target) {
+    try {
+        if (!client || new URL(client.url).origin !== self.location.origin) return false;
+        const navigated = await client.navigate(target.href);
+        if (!navigated) return false;
+        await navigated.focus();
+        return true;
+    } catch { return false; }
+}
+
+self.addEventListener('notificationclick', event => {
+    event.notification.close();
+    event.waitUntil(serializePush(async () => {
+        const state = await readBinding();
+        let path = event.notification.data?.url || '/notifications';
+        const binding = event.notification.data?.binding_id;
+        const initialConfirmation = path === '/settings' && !state && isUuid(binding);
+        if (!PUSH_ENABLED || RETIRE || (!initialConfirmation && (!isUuid(binding) || binding !== state?.binding_id))) path = '/notifications';
+        if (!/^\/(?:notifications(?:\/[0-9a-f-]{36}\/open)?|settings)$/.test(path)) path = '/notifications';
+        const target = new URL(path, self.location.origin);
+        const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+        const eligible = windows.filter(isPushClient);
+        const existing = eligible.find(client => client.url === target.href)
+            || eligible.find(client => client.focused) || eligible[0];
+        if (existing && await navigatePushWindow(existing, target)) return;
+        const opened = await self.clients.openWindow(target.href);
+        if (!opened || new URL(opened.url).origin !== self.location.origin) return;
+        if (opened.url !== target.href) {
+            await navigatePushWindow(opened, target);
+        } else {
+            await opened.focus();
+        }
+    }));
+});
+
+self.addEventListener('pushsubscriptionchange', event => {
+    event.waitUntil(serializePush(async () => {
+        await clearPushState();
+        const windows = await self.clients.matchAll({type:'window'});
+        windows.filter(isPushClient).forEach(client => client.postMessage({type:'AURA_PUSH_REACTIVATE'}));
+    }));
+});

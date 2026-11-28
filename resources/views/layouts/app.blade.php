@@ -3,7 +3,17 @@
 @vite(['resources/css/app.css', 'resources/js/app.js'])
 @else
 <link rel="stylesheet" href="{{ asset('assets/aura/app.css') }}">
-@endif</head><body><div id="app">@yield('body')</div><div id="toast" role="status"></div><dialog id="modal"></dialog>@php
+@endif
+@auth
+@if(config('notifications.enabled'))
+<meta name="csrf-token" content="{{ csrf_token() }}">
+<link rel="stylesheet" href="{{ asset('assets/aura/notifications.css') }}">
+<script src="{{ asset('assets/aura/notifications.js') }}" defer></script>
+<script>window.AURA_PUSH = {{ Js::from(['enabled' => (bool) (config('webpush.enabled') && config('pwa.enabled') && config('pwa.worker_enabled') && !config('pwa.worker_retirement')), 'devicesUrl' => route('aura.push.devices'), 'publicKeyUrl' => route('aura.push.public-key'), 'storeUrl' => route('aura.push.store'), 'preferencesUrl' => route('aura.push.preferences')]) }};</script>
+<script src="{{ asset('assets/aura/push.js') }}" defer></script>
+@endif
+@endauth
+</head><body><div id="app">@yield('body')</div><div id="toast" role="status"></div><dialog id="modal"></dialog>@php
 $auraPwaConfig = [
     'enabled' => (bool) config('pwa.enabled'),
     'workerEnabled' => (bool) config('pwa.worker_enabled'),

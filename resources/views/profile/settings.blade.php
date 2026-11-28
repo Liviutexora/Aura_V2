@@ -29,7 +29,22 @@
 @error('locale', 'profileUpdate')
 <small role="alert" style="display:block;color:#ff9fb1;margin-top:6px">{{ $message }}</small>
 @enderror
-<label><input type="checkbox" checked style="width:auto"> Mementouri despre misiuni (preferință demo)</label><label><input type="checkbox" style="width:auto"> Noutăți și oportunități recomandate (preferință demo)</label><button class="btn" type="submit" data-profile-save style="margin-top:20px">Salvează modificările</button></form>
+@unless(config('notifications.enabled'))
+<label><input type="checkbox" checked style="width:auto"> Mementouri despre misiuni (preferință demo)</label><label><input type="checkbox" style="width:auto"> Noutăți și oportunități recomandate (preferință demo)</label>
+@endunless
+<button class="btn" type="submit" data-profile-save style="margin-top:20px">Salvează modificările</button></form>
+@if(config('notifications.enabled'))
+<form class="card settings-form aura-notification-preferences" method="POST" action="{{ route('aura.notifications.preferences') }}">
+    @csrf @method('PATCH')
+    <h2>Notificări interne</h2>
+    @if(session('notification_status'))<p role="status">{{ session('notification_status') }}</p>@endif
+    <input type="hidden" name="mission_updates" value="0"><label><input type="checkbox" name="mission_updates" value="1" @checked($notificationPreference->mission_updates)> Actualizări despre proiecte și misiuni</label>
+    <input type="hidden" name="announcements" value="0"><label><input type="checkbox" name="announcements" value="1" @checked($notificationPreference->announcements)> Anunțuri AURA</label>
+    <p>Informările despre abonament și cont rămân disponibile în inbox.</p>
+    <button class="btn" type="submit">Salvează notificările</button>
+</form>
+<x-aura.push-settings />
+@endif
 <template id="profile-email-confirmation-template" data-current-email="{{ auth()->user()->email }}" data-reopen="{{ $errors->profileUpdate->has('current_password') ? '1' : '0' }}">
 <button class="dialog-close" type="button" data-profile-email-cancel aria-label="Închide dialogul">✕</button>
 <h2>Confirmă identitatea</h2>

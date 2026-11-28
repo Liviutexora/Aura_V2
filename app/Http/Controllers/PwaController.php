@@ -40,8 +40,8 @@ class PwaController extends Controller
         $cachePrefix = config('pwa.cache_namespace');
         $cacheName = $cachePrefix.config('pwa.cache_version');
         $source = str_replace(
-            ['__AURA_CACHE_NAME__', '__AURA_CACHE_PREFIX__', '__AURA_RETIRE__'],
-            [json_encode($cacheName, JSON_THROW_ON_ERROR), json_encode($cachePrefix, JSON_THROW_ON_ERROR), config('pwa.worker_retirement') ? 'true' : 'false'],
+            ['__AURA_CACHE_NAME__', '__AURA_CACHE_PREFIX__', '__AURA_RETIRE__', '__AURA_PUSH_ENABLED__'],
+            [json_encode($cacheName, JSON_THROW_ON_ERROR), json_encode($cachePrefix, JSON_THROW_ON_ERROR), config('pwa.worker_retirement') ? 'true' : 'false', config('webpush.enabled') && config('notifications.enabled') && config('pwa.enabled') && config('pwa.worker_enabled') ? 'true' : 'false'],
             $source,
         );
 

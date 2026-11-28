@@ -18,7 +18,11 @@
         <a href="{{ route('aura.wallet') }}" class="{{ request()->routeIs('aura.wallet', 'aura.wallet.*') ? 'active' : '' }}"><svg class="aura-svg aura-svg-wallet" aria-hidden="true"><use href="{{ asset('assets/aura/icons.svg') }}#wallet"></use></svg> Finanțe</a>
     </nav>
     <div class="aura-user-actions">
+        @if(config('notifications.enabled'))
+            <x-aura.notification-bell :state="$notificationState" />
+        @else
         <button type="button" aria-label="Notificări" @if($notifications === 'missions') onclick="document.getElementById('mission-alerts').showModal()" @else onclick="info('Notificările tale','Misiunea Bonus bancar are termen pe 30 noiembrie. Ai o insignă nouă: Primul pas. Notificări demonstrative.')" @endif><svg class="aura-svg aura-svg-bell" aria-hidden="true"><use href="{{ asset('assets/aura/icons.svg') }}#bell"></use></svg></button>
+        @endif
         <a href="{{ route('aura.settings') }}" class="avatar" aria-label="Setări cont">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</a>
     </div>
 </header>
