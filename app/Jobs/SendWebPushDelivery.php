@@ -19,9 +19,12 @@ class SendWebPushDelivery implements ShouldBeUnique, ShouldQueue
 
     public int $uniqueFor = 120;
 
-    public function __construct(public int $deliveryId)
+    public function __construct(public int $deliveryId, bool $confirmation = false)
     {
-        $this->onQueue(config('webpush.queue'));
+        $this->onQueue(config($confirmation ? 'webpush.confirmation_queue' : 'webpush.queue', $confirmation ? 'webpush-confirmations' : 'webpush'));
+        if ($confirmation) {
+            $this->onConnection(config('webpush.confirmation_connection', 'database'));
+        }
         $this->afterCommit();
     }
 

@@ -36,6 +36,7 @@ class UserController extends Controller
     /** @var array<string, string> */
     private const ROLE_LABELS = [
         'super_admin' => 'SUPER ADMIN',
+        'admin' => 'ADMIN',
         'user' => 'Utilizator',
     ];
 
@@ -48,7 +49,7 @@ class UserController extends Controller
         $sortColumn = self::SORTABLE_COLUMNS[$sort] ?? 'created_at';
 
         $users = User::query()
-            ->select(['id', 'name', 'email', 'created_at', 'status', 'referral_code', 'sponsor_id'])
+            ->select(['id', 'name', 'email', 'created_at', 'status', 'role', 'referral_code', 'sponsor_id'])
             ->with('sponsor:id,name')
             ->withCount('sponsoredUsers')
             ->when($search !== '', function (Builder $query) use ($search): void {
@@ -73,6 +74,7 @@ class UserController extends Controller
             'users' => $users,
             'statuses' => $statuses,
             'statusLabels' => self::STATUS_LABELS,
+            'roleLabels' => self::ROLE_LABELS,
             'direction' => $direction,
             ...$this->adminLayoutData('Utilizatori'),
         ]);

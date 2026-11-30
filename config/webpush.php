@@ -10,6 +10,8 @@ return [
     ],
     'previous_keys' => json_decode(env('WEBPUSH_PREVIOUS_KEYS', '{}'), true) ?: [],
     'queue' => 'webpush',
+    'confirmation_queue' => 'webpush-confirmations',
+    'confirmation_connection' => 'database',
     'batch_size' => 50,
     'max_devices' => 10,
     'binding_days' => 30,

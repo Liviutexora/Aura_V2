@@ -10,7 +10,7 @@ class EnsureActiveUser
 {
     public function handle(Request $request, Closure $next): Response
     {
-        abort_unless($request->user()?->isActive(), 403);
+        abort_unless($request->user()?->isActive() && $request->user()->hasKnownRole(), 403);
 
         return $next($request);
     }

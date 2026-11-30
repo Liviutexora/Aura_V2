@@ -181,7 +181,7 @@ async function applyPushBadge(state, data) {
 self.addEventListener('message', event => {
     if (!isPushClient(event.source)) return;
     if (event.data?.type === 'AURA_PUSH_CAPABILITIES') {
-        event.ports[0]?.postMessage({version:1, enabled:PUSH_ENABLED && !RETIRE});
+        event.ports[0]?.postMessage({version:2, enabled:PUSH_ENABLED && !RETIRE});
         return;
     }
     event.waitUntil(serializePush(async () => {
@@ -195,6 +195,28 @@ self.addEventListener('message', event => {
         if (data.type === 'AURA_PUSH_STATE' && state?.binding_id === data.binding_id) await applyPushBadge(state, data);
     }));
 });
+
+async function confirmPushChallenge(data) {
+    const base = self.location.origin + '/push/subscriptions/' + data.subscription_id;
+    const contextUrl = base + '/confirmation?binding_id=' + encodeURIComponent(data.binding_id);
+    const options = {credentials:'same-origin', cache:'no-store', redirect:'error', headers:{Accept:'application/json'}};
+    try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const contextResponse = await fetch(contextUrl, options);
+            if (!contextResponse.ok) return false;
+            const context = await contextResponse.json();
+            if (context.binding_id !== data.binding_id) return false;
+            if (context.status === 'active') return true;
+            if (context.status !== 'pending' || typeof context.csrf_token !== 'string' || !context.csrf_token) return false;
+            const response = await fetch(base + '/confirm', {...options, method:'POST',
+                headers:{...options.headers, 'Content-Type':'application/json', 'X-CSRF-TOKEN':context.csrf_token},
+                body:JSON.stringify({challenge:data.challenge, binding_id:data.binding_id})});
+            if (response.ok) return (await response.json()).status === 'active';
+            if (response.status !== 409 && response.status !== 419) return false;
+        }
+    } catch {}
+    return false;
+}
 
 self.addEventListener('push', event => {
     if (RETIRE || !PUSH_ENABLED) return;
@@ -210,19 +232,23 @@ self.addEventListener('push', event => {
         if (notificationId && data.url === '/notifications/' + notificationId + '/open') url = data.url;
         if (challenge) url = '/settings';
         await self.registration.showNotification('AURA', {
-            body:challenge ? 'Confirmă activarea notificărilor în pagina Setări AURA.' : 'Ai o notificare nouă în AURA.',
+            body:challenge ? 'Se activează notificările AURA.' : 'Ai o notificare nouă în AURA.',
             icon:'/assets/aura/pwa/icon-192.png', badge:'/assets/aura/pwa/icon-192.png',
             tag:notificationId ? 'aura-' + notificationId : 'aura-generic',
             data:{url, binding_id: valid || challenge ? data.binding_id : null},
         });
         if (notificationId) await applyPushBadge(state, data);
         if (challenge) {
+            const confirmed = await confirmPushChallenge(data);
+            if (confirmed) {
+                const current = await readBinding();
+                if (current?.binding_id !== data.binding_id) await saveBinding({binding_id:data.binding_id, version:0});
+            }
             const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
             for (const client of windows) {
-                const target = new URL(client.url);
-                if (target.origin === self.location.origin && target.pathname === '/settings') {
-                    client.postMessage({type:'AURA_PUSH_CHALLENGE', subscription_id:data.subscription_id,
-                        binding_id:data.binding_id, challenge:data.challenge});
+                if (isPushClient(client)) {
+                    client.postMessage({type:'AURA_PUSH_CONFIRMATION', subscription_id:data.subscription_id,
+                        binding_id:data.binding_id, status:confirmed ? 'active' : 'pending'});
                 }
             }
         }

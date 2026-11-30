@@ -114,10 +114,13 @@ class NotificationCenterTest extends TestCase
             $this->assertSame(1, substr_count($response->getContent(), 'assets/aura/notifications.js'));
         }
 
-        $this->patch('/settings/notifications', ['mission_updates' => false, 'announcements' => false, 'user_id' => 999, 'role' => 'super_admin'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->from('/settings?section=preferences')->patch('/settings/notifications', ['mission_updates' => false, 'announcements' => false, 'user_id' => 999, 'role' => 'super_admin'])
+            ->assertRedirect('/settings?section=preferences')->assertSessionHasNoErrors()->assertSessionHas('notification_status');
         $this->assertDatabaseHas('notification_preferences', ['user_id' => $user->id, 'mission_updates' => false, 'announcements' => false]);
         $this->assertSame('user', $user->fresh()->role);
-        $this->get('/settings')->assertOk()->assertSee('Salvează notificările')->assertDontSee('preferință demo');
+        $this->get('/settings')->assertOk()->assertDontSee('Salvează notificările')->assertDontSee('data-push-settings', false);
+        $this->get('/settings?section=preferences')->assertOk()->assertSee('Salvează notificările')
+            ->assertSee('data-push-settings', false)->assertDontSee('preferință demo')->assertDontSee('id="profile-form"', false);
     }
 
     public function test_failed_recording_rolls_back_and_scanner_retries_without_duplicate_inbox(): void

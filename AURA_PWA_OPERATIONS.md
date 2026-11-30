@@ -22,14 +22,22 @@ Web Push este un canal al inboxului V2. `WEBPUSH_ENABLED=false` rămâne valoare
 
 ```text
 php artisan schedule:work --no-interaction
-php artisan queue:work --queue=webpush --timeout=45 --tries=3 --sleep=1 --no-interaction
+php artisan queue:work database --queue=webpush-confirmations,webpush --timeout=45 --tries=3 --sleep=1 --no-interaction
 ```
 
-Comenzile se execută în terminale/procese separate. Nu dubla un scheduler deja activ. În DEV/LIVE folosește serviciul de scheduler și supravegherea proceselor existente. Schedulerul V2 rulează `notifications:process --sync`; V3 adaugă `webpush:process` la minut, cu loturi de 50. `retry_after` al conexiunii queue trebuie să depășească timeoutul workerului; configurația curentă este 90 secunde.
+Comenzile se execută în terminale/procese separate. Nu dubla un scheduler deja activ. În LOCAL, DEV și LIVE, workerul de mai sus verifică mai întâi coada `webpush-confirmations`, apoi `webpush`, pe conexiunea `database`. Confirmările folosesc explicit această conexiune asincronă, chiar dacă driverul global ar fi `sync`, astfel încât cererea HTTP de activare să nu facă transport extern. Schedulerul V2 rulează `notifications:process --sync`; V3 păstrează `webpush:process` la minut pentru recuperare/retry, cu loturi de 50 și prioritate pentru challenge-uri. `retry_after` trebuie să depășească timeoutul workerului; configurația curentă este 90 secunde.
+
+Pentru a izola confirmările și de o livrare obișnuită deja în curs, folosește un proces dedicat `php artisan queue:work database --queue=webpush-confirmations --timeout=45 --tries=3 --sleep=1 --no-interaction`, alături de workerul obișnuit `webpush`. Dacă notificările obișnuite folosesc altă conexiune decât `database`, păstrează workerul acelei conexiuni și consumă separat confirmările din `database`. În DEV/LIVE configurează aceste procese în mecanismul de supraveghere existent; nu adăuga Redis sau alte servicii pentru această funcție.
 
 Pentru test controlat, fără procese permanente, `php artisan webpush:process --sync --no-interaction` procesează un lot și poate face transport real după configurare. Pentru mesaje interne rulează înainte `php artisan notifications:process --sync --no-interaction` când este necesar.
 
-În Setări, utilizatorul apasă explicit activarea și păstrează pagina deschisă până la confirmarea Push a dispozitivului. Schedulerul și workerul trebuie să proceseze challenge-ul în cinci minute. Pe iOS/iPadOS se folosește instalarea de pe ecranul principal. Un worker V1 încă activ trebuie actualizat prin fluxul PWA existent înaintea activării Push.
+În Setări, utilizatorul apasă explicit activarea. Jobul tehnic este pus în coada prioritară imediat după commit; nu așteaptă următorul minut al schedulerului. La recepție, Service Worker-ul obține contextul CSRF autentificat și trimite singur POST-ul de confirmare, fără dependență de pagina Setări. Pagina poate fi reîncărcată sau închisă dacă sesiunea și binding-ul rămân valide. Challenge-ul este utilizabil o singură dată și expiră în cinci minute; un POST duplicat rămâne refuzat, iar workerul reconciliază starea activă deja autorizată.
+
+Interfața verifică starea reală la încărcare/revenire/focalizare și după mesajul workerului. Cât activarea este în curs și pagina este vizibilă, verifică la fiecare patru secunde; se oprește la activare, expirare, logout sau când pagina este ascunsă. Nu afișează coduri tehnice. Pe iOS/iPadOS se folosește instalarea de pe ecranul principal.
+
+După instalarea versiunii noi, reîncarcă configurația serverului și repornește procesele Push prin procedura mediului, cu noua comandă. Servește împreună PHP/JS/CSS/`sw.js` actualizate. Pagina cere capabilitatea workerului versiunea 2 pentru o activare nouă; acceptă actualizarea PWA existentă și redeschide Setări dacă workerul vechi este încă activ. Nu se impun reload/skipWaiting suplimentare. Nu sunt necesare migrări, schimbări `.env`, rotație VAPID sau modificări de autentificare.
+
+Testul manual ulterior trebuie să includă activare cu reload imediat, închiderea Setărilor după înscriere, logout înaintea Push-ului și revenirea în aplicație. HTTP 201 de la serviciul Push înseamnă acceptare, nu dovedește recepția pe Android sau confirmarea pe server. Recepția reală Android rămâne de validat pe dispozitiv; această intervenție a fost făcută exclusiv LOCAL și nu a accesat Hetzner.
 
 În SUPER ADMIN, trimite prima campanie doar către propriul cont de test, cu canalul „Notificare internă + Web Push”. Jurnalul diferențiază pregătirea, așteptarea, acceptarea de serviciu și invalidarea; acceptarea nu dovedește afișarea sau citirea. Monitorizează pending/failed, erori VAPID, 429 și dispozitive expirate fără a înregistra endpointuri sau chei.
 
@@ -37,6 +45,6 @@ Rotația păstrează perechea veche în `WEBPUSH_PREVIOUS_KEYS` după key_id și
 
 ## Oprirea Web Push V3
 
-Oprește sau izolează workerul dedicat `webpush`, setează `WEBPUSH_ENABLED=false` și reîncarcă configurația și procesele persistente vizate. Servește în continuare `/sw.js` compatibil pentru clienții vechi. Nu folosi queue clear global; păstrează inboxul V2, schema și VAPID pentru diagnostic. Livrările pending expiră conform TTL; mesajele deja acceptate de serviciul Push pot apărea ulterior, cu text generic.
+Oprește sau izolează procesele care consumă `webpush-confirmations` și `webpush`, setează `WEBPUSH_ENABLED=false` și reîncarcă configurația și procesele persistente vizate. Servește în continuare `/sw.js` compatibil pentru clienții vechi. Nu folosi queue clear global; păstrează inboxul V2, schema și VAPID pentru diagnostic. Livrările pending expiră conform TTL; mesajele deja acceptate de serviciul Push pot apărea ulterior, cu text generic.
 
 Pentru retragerea întregii PWA aplică procedura V1 de mai sus. Workerul de retirement V3 curăță și binding-ul opac Push, badge-ul și notificările locale AURA. Nu executa down migrations pe date active și nu șterge/roti automat cheile la rollback.

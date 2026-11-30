@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\SendWebPushDelivery;
 use App\Models\NotificationPreference;
 use App\Models\PushDelivery;
 use App\Models\PushSubscription;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class PushSubscriptionService
 {
@@ -90,10 +92,17 @@ class PushSubscriptionService
                     'status' => 'pending', 'challenge_digest' => hash('sha256', $challenge),
                     'challenge_expires_at' => now()->addSeconds(config('webpush.challenge_ttl')), 'expires_at' => $expiry,
                     'last_seen_at' => now(), 'activated_at' => null, 'revoked_at' => null])->save();
-                PushDelivery::create(['push_subscription_id' => $subscription->id, 'binding_id' => $subscription->binding_id,
+                $delivery = PushDelivery::create(['push_subscription_id' => $subscription->id, 'binding_id' => $subscription->binding_id,
                     'purpose' => 'challenge', 'payload' => ['schema_version' => 1, 'type' => 'challenge', 'subscription_id' => $subscription->id,
                         'binding_id' => $subscription->binding_id, 'challenge' => $challenge],
                     'available_at' => now(), 'expires_at' => $subscription->challenge_expires_at]);
+                DB::afterCommit(function () use ($delivery): void {
+                    try {
+                        SendWebPushDelivery::dispatch($delivery->id, true);
+                    } catch (Throwable) {
+                        PushDelivery::whereKey($delivery->id)->where('status', 'pending')->update(['error_code' => 'queue_unavailable']);
+                    }
+                });
 
                 return $subscription;
             }, 3);
@@ -102,13 +111,14 @@ class PushSubscriptionService
         }
     }
 
-    public function confirm(Request $request, string $id, string $challenge): void
+    public function confirm(Request $request, string $id, string $challenge, ?string $binding = null): void
     {
         $this->requireConfigured();
-        DB::transaction(function () use ($request, $id, $challenge): void {
+        DB::transaction(function () use ($request, $id, $challenge, $binding): void {
             $user = User::lockForUpdate()->findOrFail($request->user()->id);
             $subscription = PushSubscription::where('user_id', $user->id)->lockForUpdate()->findOrFail($id);
             abort_unless($subscription->status === 'pending' && $subscription->challenge_expires_at?->isFuture()
+                && ($binding === null || hash_equals($subscription->binding_id, $binding))
                 && $subscription->expires_at->isFuture() && $user->isActive() && $user->hasVerifiedEmail()
                 && hash_equals($subscription->session_fingerprint, $this->sessionFingerprint($request->session()->getId()))
                 && ! $this->isSessionRevoked($subscription->session_fingerprint)
@@ -117,6 +127,29 @@ class PushSubscriptionService
             $subscription->update(['status' => 'active', 'activated_at' => now(), 'challenge_digest' => null, 'challenge_expires_at' => null]);
             NotificationPreference::firstOrCreate(['user_id' => $user->id])->update(['push_enabled' => true]);
             PushDelivery::where('push_subscription_id', $id)->where('purpose', 'challenge')->update(['payload' => null]);
+        }, 3);
+    }
+
+    public function currentSession(PushSubscription $subscription, User $user, string $sessionId): bool
+    {
+        return hash_equals($subscription->session_fingerprint, $this->sessionFingerprint($sessionId))
+            && ! $this->isSessionRevoked($subscription->session_fingerprint)
+            && $user->isActive() && $user->hasVerifiedEmail()
+            && hash_equals($subscription->security_fingerprint, $this->securityFingerprint($user));
+    }
+
+    public function confirmationContext(Request $request, string $id, string $binding): PushSubscription
+    {
+        $this->requireConfigured();
+
+        return DB::transaction(function () use ($request, $id, $binding): PushSubscription {
+            $user = User::lockForUpdate()->findOrFail($request->user()->id);
+            $subscription = PushSubscription::where('user_id', $user->id)->lockForUpdate()->findOrFail($id);
+            abort_unless($this->currentSession($subscription, $user, $request->session()->getId())
+                && hash_equals($subscription->binding_id, $binding) && $subscription->expires_at->isFuture()
+                && ($subscription->status === 'active' || ($subscription->status === 'pending' && $subscription->challenge_expires_at?->isFuture())), 409);
+
+            return $subscription;
         }, 3);
     }
 

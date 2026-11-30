@@ -18,11 +18,14 @@ class PushSubscriptionController extends Controller
         $devices = PushSubscription::where('user_id', $request->user()->id)
             ->orderByRaw("case when status in ('active', 'pending') then 0 else 1 end")->latest('last_seen_at')->limit(30)->get()
             ->map(function (PushSubscription $device) use ($request, $service): array {
-                $current = hash_equals($device->session_fingerprint, $service->sessionFingerprint($request->session()->getId()));
+                $current = $service->currentSession($device, $request->user(), $request->session()->getId());
                 $active = $service->eligible($device, $request->user());
+                $pending = $device->status === 'pending' && $device->expires_at->isFuture() && $device->challenge_expires_at?->isFuture();
+                $status = $device->status === 'pending' && ! $pending ? 'expired' : $device->status;
 
-                return ['id' => $device->id, 'endpoint_hash' => $device->endpoint_hash, 'status' => $active ? 'active' : ($device->status === 'active' ? 'reauthorization_required' : $device->status),
-                    'key_id' => $device->key_id, 'binding_id' => $current && $active ? $device->binding_id : null,
+                return ['id' => $device->id, 'endpoint_hash' => $device->endpoint_hash, 'status' => $active ? 'active' : ($device->status === 'active' ? 'reauthorization_required' : $status),
+                    'key_id' => $device->key_id, 'binding_id' => $current && ($active || $pending) ? $device->binding_id : null,
+                    'challenge_expires_at' => $current && $pending ? $device->challenge_expires_at->toIso8601String() : null,
                     'last_seen_at' => $device->last_seen_at->toIso8601String(), 'expires_at' => $device->expires_at->toIso8601String()];
             });
 
@@ -47,10 +50,19 @@ class PushSubscriptionController extends Controller
 
     public function confirm(Request $request, PushSubscriptionService $service, string $subscription): JsonResponse
     {
-        $data = $request->validate(['challenge' => ['required', 'string', 'size:64', 'regex:/\A[0-9a-f]+\z/D']]);
-        $service->confirm($request, $subscription, $data['challenge']);
+        $data = $request->validate(['challenge' => ['required', 'string', 'size:64', 'regex:/\A[0-9a-f]+\z/D'],
+            'binding_id' => ['sometimes', 'required', 'uuid']]);
+        $service->confirm($request, $subscription, $data['challenge'], $data['binding_id'] ?? null);
 
         return response()->json(['status' => 'active']);
+    }
+
+    public function confirmationContext(Request $request, PushSubscriptionService $service, string $subscription): JsonResponse
+    {
+        $data = $request->validate(['binding_id' => ['required', 'uuid']]);
+        $device = $service->confirmationContext($request, $subscription, $data['binding_id']);
+
+        return response()->json(['status' => $device->status, 'binding_id' => $device->binding_id, 'csrf_token' => $request->session()->token()]);
     }
 
     public function destroy(Request $request, PushSubscriptionService $service, string $subscription): JsonResponse

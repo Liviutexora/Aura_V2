@@ -25,7 +25,7 @@ class ProfileNavigationLandingTest extends TestCase
             ->assertDontSee($inactive->name);
     }
 
-    public function test_avatar_menu_has_the_requested_order_and_demo_entries_without_links(): void
+    public function test_avatar_menu_links_to_preferences_and_keeps_security_as_demo(): void
     {
         $user = User::factory()->create(['status' => 'active']);
 
@@ -35,10 +35,11 @@ class ProfileNavigationLandingTest extends TestCase
                 'role="menuitem">Setări cont',
                 'role="menuitem">Abonamente',
                 'aria-disabled="true">Securitate',
-                'aria-disabled="true">Preferințe',
+                'role="menuitem">Preferințe',
                 'role="menuitem">Deconectare',
             ], false)
             ->assertSee('href="'.route('aura.subscriptions').'" role="menuitem"', false)
+            ->assertSee('href="'.route('aura.settings', ['section' => 'preferences']).'" role="menuitem"', false)
             ->assertSee('action="'.route('aura.logout').'"', false)
             ->assertSee('name="_token"', false)
             ->assertDontSee('>Abonament</a>', false);

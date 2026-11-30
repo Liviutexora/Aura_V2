@@ -13,7 +13,7 @@ class EmailVerificationController extends Controller
     {
         $user = $request->user();
         if ($user->hasVerifiedEmail() && ! $request->session()->has('status')) {
-            return redirect()->route($user->isSuperAdmin() ? 'aura.admin.index' : 'aura.dashboard');
+            return redirect()->route($user->homeRoute());
         }
 
         $sentAt = $user->email_code_sent_at?->timestamp ?? 0;
@@ -39,6 +39,11 @@ class EmailVerificationController extends Controller
 
         $request->user()->refresh();
         $request->session()->regenerate();
+        if ($request->user()->isAdmin() || $request->user()->isSuperAdmin()) {
+            $request->session()->forget(['url.intended', 'subscriptions.onboarding', 'subscriptions.selected_plan']);
+
+            return redirect()->route($request->user()->homeRoute());
+        }
         if ($request->session()->has('subscriptions.onboarding') || $request->session()->has('subscriptions.selected_plan')) {
             $request->session()->forget('url.intended');
 

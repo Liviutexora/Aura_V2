@@ -114,7 +114,8 @@ class WebPushSecurityTest extends TestCase
             $this->postJson('/push/subscriptions', [])->assertUnprocessable();
         }
         $this->postJson('/push/subscriptions', [])->assertTooManyRequests();
-        $this->get('/settings')->assertOk()->assertSee('Notificări pe dispozitiv')->assertSee('data-pwa-install-panel', false)
+        $this->get('/settings')->assertOk()->assertSee('data-pwa-install-panel', false)->assertDontSee('configured-private', false);
+        $this->get('/settings?section=preferences')->assertOk()->assertSee('Notificări pe dispozitiv')
             ->assertDontSee('configured-private', false);
     }
 }

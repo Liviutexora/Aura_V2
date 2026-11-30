@@ -6,9 +6,14 @@
 <link rel="stylesheet" href="{{ asset('assets/admin/shared.css') }}"><link rel="stylesheet" href="{{ asset('assets/admin/admin.css') }}">
 @endif
 </head><body><div id="admin-app">
+@if($minimalAdmin ?? false)
+<style>.aura-minimal-admin.admin-main{margin-left:0;max-width:900px;margin-right:auto;margin-left:auto}</style>
+<header class="admin-top"><a class="brand" href="{{ route('aura.admin.workspace') }}">Aura <em>Admin</em></a><form method="POST" action="{{ route('aura.logout') }}" onsubmit="localStorage.setItem('aura-logged-out','1')">@csrf<button class="btn admin-btn secondary" type="submit">Deconectare</button></form></header>
+@else
 @include('admin.components.topbar')
 @include('admin.components.sidebar')
-<main class="admin-main"><div class="crumb"><span>Aura Admin / {{ $pageTitle ?? 'Administrare' }}</span><span class="demo">{{ ($auraAdminDemo ?? false) ? 'DATE ȘI ACȚIUNI DEMO' : (($projectAdmin ?? false) || ($realPlanForm ?? false) || in_array($demoPage ?? '', ['subscriptions', 'promo-codes'], true) ? 'DATE REALE' : 'DATE REALE · DOAR CITIRE') }}</span></div>
+@endif
+<main class="admin-main {{ ($minimalAdmin ?? false) ? 'aura-minimal-admin' : '' }}"><div class="crumb"><span>Aura Admin / {{ $pageTitle ?? 'Administrare' }}</span><span class="demo">{{ ($minimalAdmin ?? false) ? 'ACCES LIMITAT' : (($auraAdminDemo ?? false) ? 'DATE ȘI ACȚIUNI DEMO' : (($projectAdmin ?? false) || ($realPlanForm ?? false) || ($roleManagement ?? false) || in_array($demoPage ?? '', ['subscriptions', 'promo-codes'], true) ? 'DATE REALE' : 'DATE REALE · DOAR CITIRE')) }}</span></div>
 @if($projectAdmin ?? false)
 @if(session('status'))<div class="admin-notice" role="status">{{ session('status') }}</div>@endif
 @if($errors->any())<div class="admin-notice error-state" role="alert">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
@@ -17,6 +22,7 @@
 @include('admin.components.footer')
 </main></div>
 <dialog id="admin-dialog"></dialog><div id="admin-toast" role="status"></div>
+@unless($minimalAdmin ?? false)
 <script>window.AURA_ADMIN_ASSET_BASE = @json(asset('assets/admin')); window.AURA_ADMIN_INITIAL_ROUTE = @json($demoPage ?? 'dashboard'); window.AURA_ADMIN_SERVER_RENDERED = @json($auraAdminServerRendered ?? false); window.AURA_ADMIN_DEMO = @json($auraAdminDemo ?? false); window.AURA_USER_DASHBOARD_URL = @json(route('aura.dashboard'));</script>
 @php
 $adminRealRouteMap = [
@@ -54,4 +60,8 @@ foreach ($demoAdminRouteNames as $demoAdminRouteName) {
 @unless(($auraAdminUseVite ?? false) && !($projectAdmin ?? false))
 @if($projectAdmin ?? false)<script src="{{ asset('assets/admin/projects.js') }}"></script>@else<script src="{{ asset('assets/admin/data.js') }}"></script><script src="{{ asset('assets/admin/admin.js') }}"></script>@endif<script>(function(){function addLogout(){var menu=document.querySelector('.profile-menu');if(!menu||menu.querySelector('[data-aura-admin-logout]'))return;var form=document.createElement('form');form.method='POST';form.action='{{ route('aura.logout') }}';form.setAttribute('data-aura-admin-logout','1');form.setAttribute('onsubmit',"localStorage.setItem('aura-logged-out','1');localStorage.removeItem('aura-admin-demo-v1')");form.innerHTML='<input type="hidden" name="_token" value="{{ csrf_token() }}"><button type="submit" style="width:100%;text-align:left">Deconectare</button>';menu.appendChild(form)}new MutationObserver(addLogout).observe(document.body,{childList:true,subtree:true});addLogout()})();</script>
 @endunless
+@endunless
+@if($minimalAdmin ?? false)
+<script>window.addEventListener('pageshow',function(event){if(localStorage.getItem('aura-logged-out')==='1'){window.location.replace('{{ route('aura.login') }}');return}if(event.persisted)window.location.reload();});</script>
+@endif
 </body></html>

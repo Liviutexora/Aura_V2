@@ -20,7 +20,8 @@ class LoginSecurityTest extends TestCase
     private const LOGIN_ERROR = 'Datele de autentificare nu sunt valide.';
 
     #[TestWith(['user', 'aura.login', 'aura.dashboard'])]
-    #[TestWith(['super_admin', 'aura.admin.login', 'aura.admin.index'])]
+    #[TestWith(['admin', 'aura.login', 'aura.admin.workspace'])]
+    #[TestWith(['super_admin', 'aura.login', 'aura.admin.index'])]
     public function test_active_account_enters_its_area_with_a_new_session(string $role, string $loginForm, string $destination): void
     {
         $user = $this->createUser($role);
@@ -43,8 +44,10 @@ class LoginSecurityTest extends TestCase
     #[TestWith(['user', 'active', 'aura.login', 'incorrect-password'], 'wrong password')]
     #[TestWith(['user', 'suspended', 'aura.login', self::PASSWORD], 'suspended user')]
     #[TestWith(['super_admin', 'disabled', 'aura.admin.login', self::PASSWORD], 'disabled admin')]
-    #[TestWith(['super_admin', 'active', 'aura.login', self::PASSWORD], 'admin on user form')]
-    #[TestWith(['user', 'active', 'aura.admin.login', self::PASSWORD], 'user on admin form')]
+    #[TestWith(['admin', 'inactive', 'aura.login', self::PASSWORD], 'inactive admin')]
+    #[TestWith(['admin', 'suspended', 'aura.login', self::PASSWORD], 'suspended admin')]
+    #[TestWith(['admin', 'active', 'aura.login', 'incorrect-password'], 'wrong admin password')]
+    #[TestWith(['unknown', 'active', 'aura.login', self::PASSWORD], 'unknown role')]
     public function test_rejected_account_gets_generic_error_and_keeps_its_old_hash(
         string $role,
         string $status,
@@ -122,6 +125,7 @@ class LoginSecurityTest extends TestCase
     }
 
     #[TestWith(['user', 'aura.login.store'])]
+    #[TestWith(['admin', 'aura.login.store'])]
     #[TestWith(['super_admin', 'aura.admin.login.store'])]
     public function test_five_failed_attempts_block_even_correct_credentials(string $role, string $loginRoute): void
     {

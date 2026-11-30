@@ -193,7 +193,9 @@ class AuthorizationAccessMatrixTest extends TestCase
         // URL fragments are not sent to the server, so /admin/#/users resolves as /admin/.
         $response = $this->get(route('aura.admin.index'));
 
-        if ($adminOutcome === 'allowed') {
+        if ($actor?->isAdmin()) {
+            $response->assertRedirectToRoute('aura.admin.workspace');
+        } elseif ($adminOutcome === 'allowed') {
             $response->assertRedirectToRoute('aura.admin.dashboard');
         } else {
             $this->assertPageOutcome($response, $adminOutcome, true);
@@ -210,6 +212,8 @@ class AuthorizationAccessMatrixTest extends TestCase
             'unauthenticated visitor' => [null, null, 'guest', 'guest'],
             'active user' => ['user', 'active', 'allowed', 'forbidden'],
             'inactive user' => ['user', 'disabled', 'forbidden', 'forbidden'],
+            'active admin' => ['admin', 'active', 'allowed', 'forbidden'],
+            'inactive admin' => ['admin', 'inactive', 'forbidden', 'forbidden'],
             'active super admin' => ['super_admin', 'active', 'allowed', 'allowed'],
             'inactive super admin' => ['super_admin', 'disabled', 'forbidden', 'forbidden'],
         ];

@@ -54,7 +54,7 @@ Sunt incrementale; nu rescriu preferințe sau date comerciale existente. Factori
 
 Activarea începe exclusiv la click în Setări. Browserul solicită permisiunea și creează subscription-ul cu cheia publică VAPID. Serverul validează endpointul și cheia EC P-256 plus secretul auth, salvează dispozitivul `pending` și creează o livrare de confirmare.
 
-Challenge-ul aleator este trimis criptat prin Push, cu notificare vizibilă generică. Workerul îl transmite numai în memorie către ferestrele Setări de pe aceeași origine. Pagina verifică sursa workerului și propriul ID/binding pending; apoi confirmă prin POST cu CSRF. Tokenul are digest pe dispozitiv, expiră în cinci minute și este utilizabil o singură dată. Payloadul criptat de confirmare este șters după finalizare. Challenge-ul nu este persistat în browser sau în datele notificării OS.
+Challenge-ul aleator este trimis criptat prin Push, cu notificare vizibilă generică. Service Worker-ul îl confirmă direct prin POST cu sesiunea curentă și CSRF, fără să depindă de pagina Setări sau de variabila `pending` din aceasta (§7.3). Tokenul are digest pe dispozitiv, expiră în cinci minute și este utilizabil o singură dată. Payloadul criptat de transport este șters după acceptare/finalizare; digestul este consumat la confirmare. În browser, challenge-ul rămâne exclusiv în memorie: nu intră în IndexedDB, cache, storage, URL-uri sau datele notificării OS.
 
 Un endpoint al altui cont nu este transferat prin upsert, inclusiv dacă asocierea veche este revocată. Utilizatorul poate reseta explicit abonarea browserului și apoi crea una nouă. Dacă furnizorul reutilizează exact endpointul vechi, serverul continuă să refuze transferul; nu există override administrativ de reasociere.
 
@@ -76,6 +76,7 @@ Toate rutele sunt în grupul USER existent `auth + active + verified`, cu CSRF p
 | GET `/settings/push/devices` | `aura.push.devices` — lista proprie, fără endpoint sau chei |
 | POST `/push/subscriptions` | `aura.push.store` — înregistrare pending / actualizare validată |
 | POST `/push/subscriptions/{subscription}/confirm` | `aura.push.confirm` — posesie, sesiune și cont |
+| GET `/push/subscriptions/{subscription}/confirmation?binding_id={uuid}` | `aura.push.confirmation` — context și CSRF pentru asocierea/sesiunea curentă |
 | DELETE `/push/subscriptions/{subscription}` | `aura.push.destroy` — revocare proprie |
 | PATCH `/settings/push/preferences` | `aura.push.preferences` — permite/suspendă Push pentru cont |
 
@@ -87,7 +88,7 @@ SUPER ADMIN păstrează selecția de destinatari, snapshotul, preview-ul și con
 
 ## 6. Procesare și semantica rezultatelor
 
-Schedulerul adaugă `webpush:process` la minut, cu `withoutOverlapping(10)`. Scannerul recuperează fanoutul, expiră dispozitivele/challenge-urile, reia lease-urile abandonate și pune maximum 50 de livrări în queue-ul dedicat `webpush`. În modul normal, cererea HTTP USER nu efectuează transport Push.
+Înregistrarea dispozitivului programează imediat după commit challenge-ul pe `webpush-confirmations`, conexiunea asincronă `database`. Schedulerul păstrează `webpush:process` la minut, cu `withoutOverlapping(10)`. Scannerul recuperează fanoutul, expiră dispozitivele/challenge-urile, reia lease-urile abandonate și pune maximum 50 de livrări în cozi, preferând challenge-urile, apoi notificările obișnuite din `webpush`. Cererea HTTP USER nu efectuează transport Push, inclusiv dacă driverul queue global ar fi `sync`.
 
 `SendWebPushDelivery` serializează numai ID-ul livrării. `ShouldBeUnique` reduce dublurile din queue; protecția de consistență este lease-ul DB. În tranzacție se revendică livrarea și se verifică eligibilitatea, apoi tranzacția este închisă înainte de rețea. Eligibilitatea este verificată din nou înainte de transport. Rezultatul se salvează numai dacă lease-ul aparține aceleiași încercări.
 
@@ -155,6 +156,40 @@ Regresii țintite: **17/17 teste Node** pentru worker și **65/65 teste PHP, 537
 
 Reverificare manuală după acceptarea update-ului PWA existent: creează o notificare nouă cu `/dashboard` introdus și salvat explicit, testează clickul cu AURA în Setări, apoi cu toate ferestrele închise. Repetă fără link (centru), pentru confirmarea dispozitivului (Setări), cu resursă inaccesibilă și după schimbarea contului (centru/autentificare). Notificările OS deja afișate pot proveni din workerul vechi; pentru verificare folosește mesaje noi.
 
+### 7.3. Confirmare independentă de Setări și activare prioritară — 30 noiembrie 2026
+
+Diagnoza DEV furnizată de proprietar identifică pierderea lui `pending` la reload, abandonarea mesajului în `confirmChallenge()`, lipsa POST-ului și întârzierea inițială de 35–46 secunde introdusă de scheduler. Cele trei răspunsuri Android HTTP 201 indică acceptare de serviciu, nu recepție efectivă sau activare. Intervenția de față a fost executată exclusiv LOCAL, fără acces la Hetzner și fără certificarea Android.
+
+**Confirmare din Service Worker:** după recepție, workerul face GET pe noul endpoint de context, apoi POST `/confirm` cu challenge și binding, antet `X-CSRF-TOKEN`, `credentials: same-origin`, `cache: no-store`, `redirect: error`. Serverul verifică sub lock proprietarul, contul/emailul, sesiunea, revocarea, amprenta de securitate, binding-ul, starea și expirarea. Răspunsul de context conține numai starea, binding-ul și CSRF-ul sesiunii existente; nu include challenge, endpoint sau chei și nu este cache-uit. Nu se introduce un token persistent nou și nu se dezactivează CSRF.
+
+Challenge-ul și CSRF-ul rămân în memoria workerului. Datele OS și IndexedDB păstrează numai binding-ul/versiunea opace existente. După succes, workerul trimite `AURA_PUSH_CONFIRMATION` paginilor eligibile, fără proof. Pagina nouă nu mai primește și nu mai confirmă challenge-ul, astfel încât reîncărcarea sau închiderea Setărilor nu întrerupe confirmarea cu sesiune/binding valide.
+
+**Concurență:** POST-ul duplicat rămâne 409 și nu reactivează preferințe. Workerul recitește contextul la 409/419, cu maximum două cicluri, pentru a gestiona o pagină veche care a câștigat cursa sau rotația CSRF. Acceptă `active` numai după reautorizarea serverului pentru același binding. Confirmarea nu consumă din nou proof-ul. Logoutul sau schimbarea contului între GET și POST opresc activarea. Protocolul nou trimite binding explicit; cererile vechi fără câmpul suplimentar păstrează verificarea digestului rotit, contului și sesiunii.
+
+**Prioritate:** `DB::afterCommit` programează imediat jobul pe `webpush-confirmations`, cu `webpush.confirmation_connection=database`, chiar când driverul global este `sync`. Rollback-ul nu trimite jobul. O eroare la punerea în coadă păstrează livrarea pending și diagnosticul administrativ sanitizat `queue_unavailable`; scannerul o poate recupera. Se reutilizează ShouldBeUnique, lease, retry și TTL. Scannerul alege challenge-urile înaintea livrărilor obișnuite. Nu sunt necesare migrări sau infrastructură nouă.
+
+Comanda workerului LOCAL/DEV/LIVE când ambele cozi folosesc infrastructura `database`:
+
+```text
+php artisan queue:work database --queue=webpush-confirmations,webpush --timeout=45 --tries=3 --sleep=1 --no-interaction
+```
+
+Un proces separat numai pentru `webpush-confirmations` izolează confirmarea și de un send obișnuit deja început. Schedulerul rămâne la minut pentru recuperare, nu pentru prima programare. Nu se garantează latența rețelei/OS; se elimină așteptarea artificială a următorului minut. Dacă livrările obișnuite folosesc altă conexiune, păstrează workerul acelei conexiuni și consumă separat confirmările din `database`.
+
+**USER:** endpointul dispozitivelor expune binding-ul și expirarea încercării pending numai sesiunii curente valide. UI recuperează starea reală după reload și arată: „Notificări dezactivate”; „Se activează notificările...” cu progres discret; „Notificări activate” cu verde; „Activarea notificărilor nu a reușit.” cu „Încearcă din nou”. Codurile tehnice nu sunt afișate utilizatorului; diagnosticele de transport rămân în jurnalul administrativ. Permisiunea rămâne exclusiv la click.
+
+Reconcilierea se face la încărcare, revenire/focalizare, după mesajul workerului și la fiecare **4 secunde** cât pagina este vizibilă și încercarea este pending. Polling-ul se oprește la succes, expirare, logout sau ascundere și recitește serverul la revenire. Nu se adaugă storage pentru încercare sau tokenuri.
+
+**Actualizare ulterioară pe medii:** livrează împreună PHP/JS/CSS/`sw.js`, reîncarcă configurația și repornește procesele Push cu noua comandă prin mecanismul de supraveghere existent. Pagina cere capabilitatea workerului **versiunea 2** pentru activări noi; acceptă update-ul PWA existent și redeschide Setări dacă workerul vechi este încă activ. Nu se adaugă reload sau skipWaiting forțat. Fără modificări `.env`, VAPID, dependențe sau autentificare generală. Oprirea Push trebuie să vizeze ambele cozi.
+
+**Regresii:** noul `WebPushConfirmationTest` acoperă CSRF real, confirmarea fără Setări, reload, sesiune diferită, expirare, rebind, schimbarea securității, logout între GET/POST, schimbarea contului, utilizare unică, dispatch după commit/rollback, eroare de coadă și recuperarea prioritară. Testele Node acoperă workerul fără ferestre, pagina reîncărcată, cursa cu pagina veche, CSRF rotit și refuzuri, plus polling, revenire, expirare, logout și mesaje generice în UI. `phpunit.xml` fixează și conexiunea DB a queue-ului la SQLite, deoarece confirmările sunt asincrone chiar cu default `sync`. Transportul extern este simulat.
+
+Rezultatul final al acestei corecții: **130/130 teste PHP, 878 de aserțiuni**, în noul `WebPushConfirmationTest`, cele patru clase Web Push existente, cele patru clase de notificări V2 și `PwaInstallationTest`. Separat: **33/33 teste Node** — 24 pentru worker și 9 pentru Setări. Pint, sintaxa PHP/JS și `git diff --check` trec. Nu au fost trimise emailuri/Push reale, nu s-au rulat migrări și nu s-a modificat baza aplicației. `.env`, `composer.json` și `composer.lock` sunt păstrate identic prin verificare SHA-256; nu s-au regenerat cheile VAPID.
+
+Fișierele acestei corecții sunt `app/Services/PushSubscriptionService.php`, `app/Http/Controllers/PushSubscriptionController.php`, `app/Jobs/SendWebPushDelivery.php`, `app/Console/Commands/ProcessPushDeliveriesCommand.php`, `config/webpush.php`, `routes/aura-demo.php`, `public/assets/aura/push.js`, `resources/pwa/sw.js`, `resources/views/components/aura/push-settings.blade.php`, `public/assets/aura/notifications.css`, `phpunit.xml`, `tests/Feature/WebPushConfirmationTest.php`, `tests/Unit/WebPushWorker.test.cjs`, `tests/Unit/WebPushSettings.test.cjs` și cele două documente PWA V3/operaționale. Nu s-au executat commit, push sau deploy.
+
+Limitări: dacă workerul este terminat sau rețeaua cade înaintea confirmării, proof-ul nu este persistat în browser pentru retry ulterior. UI urmărește starea până la TTL și apoi oferă o nouă activare. Recepția Android rămâne de validat fizic; nici testele automate, nici HTTP 201 nu o certifică. Testul manual ulterior trebuie să includă reload imediat, închiderea Setărilor după înscriere, revenire, logout înaintea Push-ului și schimbarea contului. Nu s-au executat probe fizice sau de concurență MySQL.
+
 ## 8. Dependențe, PHP și configurare VAPID
 
 Dependența directă adăugată este `minishlink/web-push` **11.0.0**, fixată în Composer. Au fost instalate șapte dependențe tranzitive: `php-http/discovery` 1.20.0, `php-http/httplug` 2.4.1, `php-http/promise` 1.3.1, `spomky-labs/base64url` 2.0.4, `spomky-labs/pki-framework` 1.6.3, `symfony/polyfill-php83` 1.43.0 și `web-token/jwt-library` 4.2.8. Nu au fost actualizate pachete existente. Guzzle 8.5.0 era deja disponibil.
@@ -193,7 +228,7 @@ Pentru fiecare mediu separat:
 3. Configurează VAPID în secret store/.env fără expunere și păstrează `WEBPUSH_ENABLED=false` până când workerul V3 și operarea sunt pregătite.
 4. Sunt necesare `INTERNAL_NOTIFICATIONS_ENABLED=true`, `PWA_ENABLED=true`, `PWA_WORKER_ENABLED=true`, `PWA_WORKER_RETIREMENT=false`. Configurează `WEBPUSH_ENABLED=true` când mediul este gata și reîncarcă configurația prin procedura existentă.
 5. Asigură schedulerul la minut. V2 păstrează `notifications:process --sync`; V3 adaugă `webpush:process` pe driverul queue existent. Pentru operare normală folosește o conexiune asincronă precum `database`.
-6. Rulează un worker dedicat, de exemplu `php artisan queue:work --queue=webpush --timeout=45 --tries=3 --sleep=1 --no-interaction`. `retry_after` existent este 90 secunde. În DEV/LIVE folosește supravegherea procesului; nu porni procese concurente necontrolate.
+6. Rulează un worker dedicat, de exemplu `php artisan queue:work database --queue=webpush-confirmations,webpush --timeout=45 --tries=3 --sleep=1 --no-interaction`. `retry_after` existent este 90 secunde. În DEV/LIVE folosește supravegherea procesului; nu porni procese concurente necontrolate.
 7. Monitorizează pending/failed, vechimea pregătirilor, erorile VAPID, 429 și dispozitivele expirate. Nu confunda accepted cu citit. Limitarea volumului și egress-ul Push trebuie verificate pe infrastructura mediului.
 
 Acesta este un runbook pentru o intervenție ulterioară; nu s-a executat deploy și nu s-au accesat serverele.
@@ -204,7 +239,7 @@ Testele PHP au folosit explicit `APP_ENV=testing`, SQLite `:memory:`, URL DB gol
 
 Setul V3 conține teste pentru posesie/replay/expirare, actualizare, dispozitive multiple, conflict între conturi, logout inclusiv fără dispozitive, flaguri, preferințe recitite, un singur inbox, retry și lease, rebind, 404/410, 400/401/403/3xx/5xx/429, SSRF IPv4/IPv6/DNS/CNAME, chei criptate, CSRF, rate limit, generare VAPID fără afișare/suprascriere și transport criptat fără rețea.
 
-Rezultate finale: rularea integrată V3 + V2 + PWA V1 + UserHeader + LoginSecurity + PasswordSessionInvalidation a trecut **139/139 teste, 935 aserțiuni**. Setul V3 a trecut și separat: **59/59 teste, 230 aserțiuni**. Cele **7 teste Node** pentru worker trec: conținut generic, count vechi, logout, click extern, retirement, bypass de cache și confirmare ajunsă înaintea răspunsului HTTP. Nu sunt teste fizice de browser/OS sau de concurență MySQL.
+Rezultate inițiale: rularea integrată V3 + V2 + PWA V1 + UserHeader + LoginSecurity + PasswordSessionInvalidation a trecut **139/139 teste, 935 aserțiuni**. Setul V3 a trecut și separat: **59/59 teste, 230 aserțiuni**. Cele **7 teste Node** pentru worker trec: conținut generic, count vechi, logout, click extern, retirement, bypass de cache și confirmare ajunsă înaintea răspunsului HTTP. Nu sunt teste fizice de browser/OS sau de concurență MySQL.
 
 Verificarea punctuală după corecția Guzzle (§7.1) a rulat exclusiv `WebPushTransportTest` și `WebPushSecurityTest`: **35/35 teste, 86 aserțiuni**, pe SQLite `:memory:`, cu transport extern simulat și fără trimiteri reale. Rezultatele integrate de mai sus aparțin verificării inițiale; suitele generale nu au fost rerulate pentru această corecție.
 
@@ -228,7 +263,7 @@ node --test tests/Unit/WebPushWorker.test.cjs
 
 1. Configurează cheile/flagurile și o origine HTTPS accesibilă dispozitivului; pentru desktop poate fi localhost. Verifică `php artisan config:show webpush.enabled` și driverul queue, fără afișarea cheii private.
 2. Pornește schedulerul existent sau, dacă nu rulează, `php artisan schedule:work --no-interaction`. În alt terminal cu aceeași configurație OpenSSL pornește workerul dedicat de mai sus. Nu duplica un scheduler deja activ.
-3. Deschide Setări, acceptă update-ul PWA oferit dacă workerul activ este vechi și redeschide pagina. Pe iOS/iPadOS deschide instalarea Home Screen. Apasă „Activează notificările”, acordă permisiunea și păstrează Setări deschisă până la notificarea de confirmare și starea activă. Confirmarea expiră în cinci minute dacă operarea nu funcționează.
+3. Deschide Setări, acceptă update-ul PWA oferit dacă workerul activ este vechi și redeschide pagina. Pe iOS/iPadOS deschide instalarea Home Screen. Apasă „Activează notificările”, acordă permisiunea apoi poți reîncărca sau închide Setări după înscriere: workerul confirmă independent, cu sesiunea validă, iar pagina recuperează starea la revenire. Confirmarea expiră în cinci minute dacă operarea nu funcționează.
 4. Pentru verificare controlată fără procese permanente poți rula câte un lot `php artisan webpush:process --sync --no-interaction`; comanda face transport real numai după activarea/configurarea mediului. Pentru mesajele inbox rulează înainte `php artisan notifications:process --sync --no-interaction` când este necesar.
 5. În SUPER ADMIN creează o campanie către contul de test, alege „internă + Web Push”, pregătește preview-ul și confirmă. Așteaptă procesarea. Închide fereastra AURA și verifică notificarea generică; clickul trebuie să ajungă la pagina permisă după autentificare. Nu interpreta închiderea forțată a browserului/OS ca livrare garantată.
 6. Repetă cu „internă” și confirmă că nu se creează Push. Citește mesajul pe alt dispozitiv; contorul se reconciliază, iar livrările încă pending sunt omise conform configurației.
@@ -239,7 +274,7 @@ node --test tests/Unit/WebPushWorker.test.cjs
 
 ## 11. Rollback, limite și extensii viitoare
 
-Oprire V3: oprește/izolează workerul dedicat `webpush`, setează `WEBPUSH_ENABLED=false`, reîncarcă configurația și procesele persistente vizate. Joburile verifică flagul înainte de revendicare și înainte de transport, dar un proces deja pornit trebuie să primească noua configurație. Nu folosi queue clear global. Păstrează tabelele și VAPID pentru diagnostic; inboxul V2 continuă să funcționeze.
+Oprire V3: oprește/izolează procesele care consumă `webpush-confirmations` și `webpush`, setează `WEBPUSH_ENABLED=false`, reîncarcă configurația și procesele persistente vizate. Joburile verifică flagul înainte de revendicare și înainte de transport, dar un proces deja pornit trebuie să primească noua configurație. Nu folosi queue clear global. Păstrează tabelele și VAPID pentru diagnostic; inboxul V2 continuă să funcționeze.
 
 Servește `/sw.js` compatibil cu noul flag pentru clienții care revin. Un mesaj deja acceptat poate apărea ulterior, generic; nu există recall garantat. Pentru retragerea întregii PWA folosește procedura V1 din `AURA_PWA_OPERATIONS.md`, inclusiv endpointul de retirement menținut pentru clienții vechi. Nu șterge schema sau cheile prin reflex la rollback.
 

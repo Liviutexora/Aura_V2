@@ -18,18 +18,19 @@ use function Illuminate\Support\defer;
 class LoginAttempts
 {
     public const INVALID = 'Datele de autentificare nu sunt valide.';
+
     public const LOCKED = 'Autentificarea este temporar blocată timp de 24 de ore de la a treia încercare greșită.';
 
-    public function authenticate(Request $request, string $email, #[\SensitiveParameter] string $password, string $role): ?string
+    public function authenticate(Request $request, string $email, #[\SensitiveParameter] string $password): ?string
     {
         $lookup = static fn (Builder $query): Builder => $query->whereRaw('LOWER(email) = ?', [$email]);
         $id = $lookup(User::query())->value('id');
         $request->session()->put('login_challenge', true);
 
-        return (new Timebox)->call(fn () => DB::transaction(function () use ($request, $id, $role, $lookup, $password): ?string {
-            $account = $id ? $lookup(User::whereKey($id))->where('role', $role)->where('status', 'active')->lockForUpdate()->first() : null;
+        return (new Timebox)->call(fn () => DB::transaction(function () use ($request, $id, $lookup, $password): ?string {
+            $account = $id ? $lookup(User::whereKey($id))->whereIn('role', User::ROLES)->where('status', 'active')->lockForUpdate()->first() : null;
             if ($account) {
-                $key = 'login-proof:'.hash_hmac('sha256', $account->id.'|'.$role.'|'.$account->email, config('app.key'));
+                $key = 'login-proof:'.hash_hmac('sha256', $account->id.'|'.$account->role.'|'.$account->email, config('app.key'));
                 if ($account->login_locked_until?->isFuture()) {
                     $owner = $request->session()->get('known_login_lock') === $key || Hash::check($password, $account->getAuthPassword());
 
@@ -46,7 +47,7 @@ class LoginAttempts
 
             $authenticated = Auth::attemptWhen(
                 [$lookup, 'password' => $password],
-                static fn (User $user): bool => $account !== null && $user->is($account) && $user->isActive() && $user->role === $role,
+                static fn (User $user): bool => $account !== null && $user->is($account) && $user->isActive() && $user->hasKnownRole(),
                 $request->boolean('remember'),
             );
             if (! $account) {
@@ -58,6 +59,8 @@ class LoginAttempts
                 }
                 Cache::forget($key);
                 $request->session()->forget(['login_challenge', 'known_login_lock']);
+                $request->session()->regenerate();
+                $request->session()->put('auth_version', (int) $account->auth_version);
 
                 return null;
             }

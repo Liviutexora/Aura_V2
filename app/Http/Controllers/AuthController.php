@@ -50,12 +50,12 @@ class AuthController extends Controller
 
     public function __construct(private EmailVerificationCodes $codes) {}
 
-    public function showLogin(string $area = 'user'): View
+    public function showLogin(): View
     {
-        return view('auth.login', ['demoRoute' => 'login', 'authArea' => $area]);
+        return view('auth.login', ['demoRoute' => 'login']);
     }
 
-    public function login(Request $request, string $area = 'user'): RedirectResponse
+    public function login(Request $request): RedirectResponse
     {
         $credentials = $request->validate([
             'email' => ['bail', 'required', 'email:rfc', 'max:255'],
@@ -63,8 +63,7 @@ class AuthController extends Controller
         ], self::FORM_MESSAGES);
 
         $email = strtolower($credentials['email']);
-        $role = $area === 'admin' ? 'super_admin' : 'user';
-        $error = app(LoginAttempts::class)->authenticate($request, $email, $credentials['password'], $role);
+        $error = app(LoginAttempts::class)->authenticate($request, $email, $credentials['password']);
         if ($error !== null) {
             return back()->withErrors(['email' => $error])->onlyInput('email');
         }
@@ -75,7 +74,9 @@ class AuthController extends Controller
             return redirect()->route('aura.verify-email')->with('status', $this->codes->issue($request->user()));
         }
 
-        return redirect()->intended($area === 'admin' ? route('aura.admin.index') : route('aura.dashboard'));
+        $request->session()->forget('url.intended');
+
+        return redirect()->route($request->user()->homeRoute());
     }
 
     public function showRegister(Request $request): View
@@ -321,9 +322,9 @@ class AuthController extends Controller
         $id = User::whereRaw('LOWER(email) = ?', [$email])->value('id');
 
         return [
-            static fn (Builder $query): Builder => $query->whereKey($id)->whereRaw('LOWER(email) = ?', [$email])->lockForUpdate(),
+            static fn (Builder $query): Builder => $query->whereKey($id)->whereRaw('LOWER(email) = ?', [$email])->whereIn('role', User::ROLES)->lockForUpdate(),
             'status' => 'active',
-            'role' => $area === 'admin' ? 'super_admin' : 'user',
+            'role' => $area === 'admin' ? 'super_admin' : (User::whereKey($id)->value('role') ?? 'user'),
         ];
     }
 }

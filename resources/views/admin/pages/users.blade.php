@@ -5,8 +5,9 @@
         <h1>Toți utilizatorii</h1>
         <p>Caută, filtrează și revizuiește utilizatorii existenți în Aura.</p>
     </div>
-    <button class="btn admin-btn" type="button" disabled><x-aura-admin::icon name="plus" /> Adaugă</button>
+    <a class="btn admin-btn" href="{{ route('aura.admin.admin-roles') }}"><x-aura-admin::icon name="plus" /> Adaugă admin</a>
 </div>
+@if(session('role_status'))<div class="admin-notice" role="status">{{ session('role_status') }}</div>@endif
 
 <x-aura-admin::card class="admin-card">
     <form class="toolbar" method="GET" action="{{ route('aura.admin.users') }}">
@@ -42,6 +43,7 @@
                 <tr>
                     <th scope="col">Nume</th>
                     <th scope="col">Email</th>
+                    <th scope="col">Rol</th>
                     <th scope="col">Înregistrare</th>
                     <th scope="col">Abonament</th>
                     <th scope="col">Câștiguri</th>
@@ -59,6 +61,7 @@
                     <tr>
                         <td><b>{{ $user->name }}</b></td>
                         <td>{{ $user->email }}</td>
+                        <td>{{ $roleLabels[$user->role] ?? 'Necunoscut' }}</td>
                         <td>{{ $user->created_at?->format('d.m.Y') ?? '—' }}</td>
                         <td>—</td>
                         <td>—</td>
@@ -71,12 +74,15 @@
                             <div class="actions">
                                 <a class="icon-button" href="{{ route('aura.admin.users.show', $user) }}" aria-label="Vizualizează {{ $user->name }}"><x-aura-admin::icon name="eye" /></a>
                                 <a class="icon-button" href="{{ route('aura.admin.users.edit', $user) }}" aria-label="Editează {{ $user->name }}"><x-aura-admin::icon name="edit" /></a>
+                                @if($user->role === 'admin')
+                                <a class="btn admin-btn secondary" href="{{ route('aura.admin.admin-roles.edit', $user) }}">Revocă ADMIN</a>
+                                @endif
                             </div>
                         </td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="11">
+                        <td colspan="12">
                             <div class="empty-state">
                                 <x-aura-admin::icon name="search" />
                                 <h3>Niciun utilizator găsit</h3>
@@ -103,5 +109,5 @@
     </div>
 </x-aura-admin::card>
 
-<x-aura-admin::alert message="Lista conține exclusiv utilizatorii existenți în baza de date. Paginile de profil și editare sunt disponibile numai în mod vizual." />
+<x-aura-admin::alert message="Lista conține exclusiv conturi existente. Numai SUPER ADMIN poate atribui sau revoca rolul ADMIN, cu confirmare explicită." />
 @endsection

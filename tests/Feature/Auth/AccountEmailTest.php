@@ -111,9 +111,11 @@ class AccountEmailTest extends TestCase
         $this->get('/settings')->assertOk()->assertSee('new@example.test');
     }
 
-    #[TestWith(['user', '', '/admin', 'aura.login'])]
-    #[TestWith(['super_admin', '/admin', '', 'aura.admin.login'])]
-    public function test_reset_tokens_are_role_scoped_single_use_and_invalidate_sessions(string $role, string $prefix, string $other, string $login): void
+    #[TestWith(['user', '', 'aura.login'])]
+    #[TestWith(['admin', '', 'aura.login'])]
+    #[TestWith(['super_admin', '', 'aura.login'])]
+    #[TestWith(['super_admin', '/admin', 'aura.admin.login'])]
+    public function test_reset_tokens_are_role_scoped_single_use_and_invalidate_sessions(string $role, string $prefix, string $login): void
     {
         Notification::fake();
         $user = User::factory()->create(['role' => $role, 'email' => 'Mixed.Case@example.test'])->refresh();
@@ -122,9 +124,9 @@ class AccountEmailTest extends TestCase
         $notice = Notification::sent($user, ResetAccountPassword::class)->sole();
         $url = $notice->toMail($user)->viewData['resetUrl'];
         $this->assertStringStartsWith(rtrim(config('app.url'), '/').'/reset-password/', $url);
-        $this->get($url)->assertOk()->assertHeader('Referrer-Policy', 'no-referrer')->assertSee('action="'.url($prefix.'/reset-password').'"', false);
+        $resetArea = $role === 'super_admin' ? '/admin' : '';
+        $this->get($url)->assertOk()->assertHeader('Referrer-Policy', 'no-referrer')->assertSee('action="'.url($resetArea.'/reset-password').'"', false);
         $payload = $this->passwordPayload($user, $notice);
-        $this->post($other.'/reset-password', $payload + ['area' => $prefix, 'role' => $role])->assertSessionHasErrors('email');
         $this->post($prefix.'/reset-password', $payload)->assertRedirectToRoute($login);
         $this->assertTrue(Hash::check($payload['password'], $user->fresh()->password));
         $this->assertNotSame($user->getRememberToken(), $user->fresh()->getRememberToken());
@@ -152,9 +154,9 @@ class AccountEmailTest extends TestCase
         $this->freezeTime();
         $user = User::factory()->create()->refresh();
         $disabled = User::factory()->create(['status' => 'disabled']);
-        $admin = User::factory()->create(['role' => 'super_admin']);
+        $unknownRole = User::factory()->create(['role' => 'unknown']);
         $message = 'Dacă adresa este înregistrată, vei primi instrucțiuni pentru resetarea parolei.';
-        foreach ([$disabled->email, $admin->email, 'missing@example.test'] as $email) {
+        foreach ([$disabled->email, $unknownRole->email, 'missing@example.test'] as $email) {
             $this->post('/forgot-password', ['email' => $email])->assertSessionHas('status', $message);
         }
         Notification::assertNothingSent();

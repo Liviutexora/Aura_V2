@@ -84,6 +84,7 @@ class AppServiceProvider extends ServiceProvider
 
             return Limit::perMinute(5)->by($adminIdentifier.'|'.$request->ip());
         });
+        RateLimiter::for('admin-role-change', fn (Request $request): Limit => Limit::perMinute(5)->by($request->user()?->id.'|'.$request->ip()));
         RateLimiter::for('notification-state', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()?->id.'|'.$request->ip()));
         RateLimiter::for('notification-write', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()?->id.'|'.$request->ip()));
         RateLimiter::for('notification-campaign', fn (Request $request): Limit => Limit::perMinute(10)->by($request->user()?->id.'|'.$request->ip()));

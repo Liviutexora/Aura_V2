@@ -28,6 +28,7 @@ Route::middleware(['auth', 'active', 'verified:aura.verify-email'])->group(funct
     Route::get('/push/public-key', [PushSubscriptionController::class, 'publicKey'])->middleware('throttle:notification-state')->name('aura.push.public-key');
     Route::post('/push/subscriptions', [PushSubscriptionController::class, 'store'])->middleware('throttle:push-register')->name('aura.push.store');
     Route::post('/push/subscriptions/{subscription}/confirm', [PushSubscriptionController::class, 'confirm'])->whereUuid('subscription')->middleware('throttle:push-write')->name('aura.push.confirm');
+    Route::get('/push/subscriptions/{subscription}/confirmation', [PushSubscriptionController::class, 'confirmationContext'])->whereUuid('subscription')->middleware('throttle:push-write')->name('aura.push.confirmation');
     Route::delete('/push/subscriptions/{subscription}', [PushSubscriptionController::class, 'destroy'])->whereUuid('subscription')->middleware('throttle:push-write')->name('aura.push.destroy');
     Route::patch('/settings/push/preferences', [PushSubscriptionController::class, 'preferences'])->middleware('throttle:push-write')->name('aura.push.preferences');
     Route::get('/notifications/count', [NotificationController::class, 'count'])->middleware('throttle:notification-state')->name('aura.notifications.count');

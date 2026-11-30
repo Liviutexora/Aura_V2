@@ -2,10 +2,10 @@
 
 namespace App\Models;
 
-use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\Passwords\CanResetPassword as CanResetPasswordTrait;
 use Illuminate\Contracts\Auth\CanResetPassword;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -17,13 +17,34 @@ use Illuminate\Notifications\Notifiable;
 use LogicException;
 
 #[Fillable(['name', 'email', 'password'])]
-#[Hidden(['password', 'remember_token', 'email_code_digest', 'login_failures', 'login_locked_until'])]
+#[Hidden(['password', 'remember_token', 'email_code_digest', 'login_failures', 'login_locked_until', 'auth_version'])]
 class User extends Authenticatable implements CanResetPassword, MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
     use CanResetPasswordTrait, HasFactory, Notifiable;
 
     public const REFERRAL_CODE_PATTERN = '/\A[0-9a-f]{32}\z/';
+
+    public const ROLES = ['user', 'admin', 'super_admin'];
+
+    public function hasKnownRole(): bool
+    {
+        return in_array($this->role, self::ROLES, true);
+    }
+
+    public function isAdmin(): bool
+    {
+        return $this->role === 'admin' && $this->isActive();
+    }
+
+    public function homeRoute(): string
+    {
+        return match ($this->role) {
+            'super_admin' => 'aura.admin.index',
+            'admin' => 'aura.admin.workspace',
+            default => 'aura.dashboard',
+        };
+    }
 
     protected static function booted(): void
     {
@@ -88,6 +109,7 @@ class User extends Authenticatable implements CanResetPassword, MustVerifyEmail
     protected function casts(): array
     {
         return [
+            'auth_version' => 'integer',
             'email_verified_at' => 'datetime',
             'email_code_sent_at' => 'datetime',
             'email_code_failures' => 'integer',

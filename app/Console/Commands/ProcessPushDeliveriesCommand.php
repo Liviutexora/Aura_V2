@@ -39,12 +39,12 @@ class ProcessPushDeliveriesCommand extends Command
         $ids = PushDelivery::where(function ($query): void {
             $query->where(fn ($query) => $query->where('status', 'pending')->where('available_at', '<=', now()))
                 ->orWhere(fn ($query) => $query->where('status', 'processing')->where('lease_expires_at', '<=', now()));
-        })->orderBy('id')->limit(config('webpush.batch_size'))->pluck('id');
-        foreach ($ids as $id) {
+        })->orderByRaw("case when purpose = 'challenge' then 0 else 1 end")->orderBy('id')->limit(config('webpush.batch_size'))->get(['id', 'purpose']);
+        foreach ($ids as $delivery) {
             if ($this->option('sync')) {
-                $deliveries->process($id);
+                $deliveries->process($delivery->id);
             } else {
-                SendWebPushDelivery::dispatch($id);
+                SendWebPushDelivery::dispatch($delivery->id, $delivery->purpose === 'challenge');
             }
         }
         $this->info('Livrări programate/procesate: '.$ids->count());

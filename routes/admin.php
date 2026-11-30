@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\AdminRoleController;
 use App\Http\Controllers\Admin\NotificationCampaignController;
 use App\Http\Controllers\Admin\ProjectCatalogController;
 use App\Http\Controllers\Admin\ProjectOperationsController;
@@ -55,16 +56,24 @@ $loadAuraAdminDemo = static function (string $page, ?string $recordId = null, ?s
         ->with('auraAdminServerRendered', true);
 };
 
-Route::get('/admin/login', fn (AuthController $controller) => $controller->showLogin('admin'))->name('aura.admin.login');
-Route::post('/admin/login', fn (Request $request, AuthController $controller) => $controller->login($request, 'admin'))->middleware('throttle:5,1,account-login:')->name('aura.admin.login.store');
+Route::get('/admin/login', fn () => redirect()->route('aura.login'))->name('aura.admin.login');
+Route::post('/admin/login', [AuthController::class, 'login'])->middleware('throttle:5,1,account-login:')->name('aura.admin.login.store');
 Route::get('/admin/forgot-password', fn (AuthController $controller) => $controller->showForgotPassword('admin'))->name('aura.admin.password.request');
 Route::post('/admin/forgot-password', fn (Request $request, AuthController $controller) => $controller->sendResetLink($request, 'admin'))->middleware('throttle:3,1,password-request:')->name('aura.admin.password.email');
 
 Route::post('/admin/reset-password', fn (Request $request, AuthController $controller) => $controller->resetPassword($request, 'admin'))
     ->middleware('throttle:3,1,password-update:')->name('aura.admin.password.update');
 
+Route::prefix('admin')->name('aura.admin.')->middleware(['auth', 'active', 'administrator', 'verified:aura.verify-email'])->group(static function (): void {
+    Route::get('/', static fn (Request $request) => redirect()->route($request->user()->isSuperAdmin() ? 'aura.admin.dashboard' : 'aura.admin.workspace'))->name('index');
+    Route::view('/workspace', 'admin.pages.workspace', ['minimalAdmin' => true, 'pageTitle' => 'Panou Admin'])->name('workspace');
+});
+
 Route::prefix('admin')->name('aura.admin.')->middleware(['auth', 'active', 'super_admin', 'verified:aura.verify-email'])->group(static function () use ($auraAdminDemoRoutePattern, $loadAuraAdminDemo) {
-    Route::get('/', static fn () => redirect()->route('aura.admin.dashboard'))->name('index');
+    Route::get('/admin-roles', [AdminRoleController::class, 'index'])->name('admin-roles');
+    Route::get('/users/{user}/admin-role', [AdminRoleController::class, 'edit'])->whereNumber('user')->name('admin-roles.edit');
+    Route::post('/users/{user}/admin-role', [AdminRoleController::class, 'store'])->whereNumber('user')->middleware('throttle:admin-role-change')->name('admin-roles.store');
+    Route::delete('/users/{user}/admin-role', [AdminRoleController::class, 'destroy'])->whereNumber('user')->middleware('throttle:admin-role-change')->name('admin-roles.destroy');
     Route::get('/users', [UserController::class, 'index'])->name('users');
     Route::get('/users/{user}/edit', [UserController::class, 'edit'])->name('users.edit');
     Route::post('/users/{user}/password', [UserController::class, 'resetPassword'])
