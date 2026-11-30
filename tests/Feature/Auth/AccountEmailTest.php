@@ -15,6 +15,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use PHPUnit\Framework\Attributes\TestWith;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use RuntimeException;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
 use Tests\TestCase;
@@ -213,9 +215,12 @@ class AccountEmailTest extends TestCase
         $admin = User::factory()->unverified()->create(['role' => 'super_admin'])->refresh();
         $this->post('/admin/login', ['email' => $admin->email, 'password' => 'password'])->assertRedirectToRoute('aura.verify-email');
         $this->get('/admin')->assertRedirectToRoute('aura.verify-email');
+        $this->get(route('aura.admin.dashboard'))->assertRedirectToRoute('aura.verify-email');
         $code = Notification::sent($admin, VerifyEmailCode::class)->sole()->code;
         $this->post('/verify-email', ['code' => $code])->assertSessionHasNoErrors();
-        $this->get('/admin')->assertOk();
+        $this->assertTrue($admin->fresh()->hasVerifiedEmail());
+        $this->get('/admin')->assertRedirectToRoute('aura.admin.dashboard');
+        $this->get(route('aura.admin.dashboard'))->assertOk()->assertViewIs('admin.pages.dashboard');
     }
 
     public function test_successful_login_before_lockout_clears_consecutive_failures(): void
@@ -269,7 +274,7 @@ class AccountEmailTest extends TestCase
         $user = User::factory()->unverified()->create()->refresh();
         $notice = new VerifyEmailCode('012345');
         $mail = app(AccountMail::class);
-        $this->app->instance(\Psr\Log\LoggerInterface::class, new \Psr\Log\NullLogger);
+        $this->app->instance(LoggerInterface::class, new NullLogger);
         Log::shouldReceive('warning')->once()->with('Expedierea mesajelor de cont necesită un transport SMTP configurat.');
         config(['mail.default' => 'log']);
         $this->assertFalse($mail->send($user, $notice));

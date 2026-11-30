@@ -131,16 +131,28 @@ class ReferralRegistrationTest extends TestCase
     public function test_referrals_require_an_active_account_and_sponsor_details_are_read_only_in_admin(): void
     {
         $this->get('/referrals')->assertRedirectToRoute('aura.login');
+        $this->get('/admin/referrals')->assertRedirectToRoute('aura.admin.login');
+        $this->get('/admin/links/old/edit')->assertRedirectToRoute('aura.admin.login');
         $admin = User::factory()->create(['role' => 'super_admin']);
         $user = User::factory()->for($admin, 'sponsor')->create(['status' => 'disabled']);
         User::factory()->for($user, 'sponsor')->count(2)->create();
         $this->actingAs($user)->get('/referrals')->assertForbidden();
+        $this->get('/admin/referrals')->assertForbidden();
+        $this->get('/admin/links/old/edit')->assertForbidden();
+        $regularUser = User::factory()->create(['role' => 'user', 'status' => 'active']);
+        $this->actingAs($regularUser)->get('/admin/referrals')->assertForbidden();
+        $this->get('/admin/links/old/edit')->assertForbidden();
         $this->actingAs($admin->fresh())->get('/admin/users/'.$user->id)->assertOk()
             ->assertSee($user->referral_code)->assertSeeInOrder(['Sponsor', $admin->name, 'Recomandări directe', '2']);
-        $this->get('/admin/referrals')->assertRedirectToRoute('aura.admin.users');
-        $this->get('/admin/links/old/edit')->assertRedirectToRoute('aura.admin.users');
+        $this->get('/admin/referrals')->assertOk()->assertViewIs('admin.pages.referrals')
+            ->assertViewHas('auraAdminDemo', true)->assertViewHas('auraAdminServerRendered', true)
+            ->assertViewHas('demoPage', 'referrals')->assertSee('Modificările se păstrează local în browser');
+        $this->get('/admin/links/old/edit')->assertOk()->assertViewIs('admin.pages.record')
+            ->assertViewHas('auraAdminDemo', true)->assertViewHas('auraAdminServerRendered', true)
+            ->assertViewHas('demoPage', 'links/old/edit')->assertViewHas('recordId', 'old')->assertViewHas('mode', 'edit');
         $this->get('/admin/users')->assertOk()->assertSee('Sponsor direct')->assertSee($user->referral_code);
         $this->get('/admin/users/'.$user->id.'/edit')->assertOk()->assertDontSee('name="sponsor_id"', false);
+        $this->assertSame($admin->id, $user->fresh()->sponsor_id);
     }
 
     public function test_data_migration_changes_only_legacy_codes_and_is_safe_to_repeat(): void
