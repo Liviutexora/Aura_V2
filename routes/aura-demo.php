@@ -25,6 +25,7 @@ Route::middleware(['auth', 'active', 'verified:aura.verify-email'])->group(funct
     Route::get('/opportunities', [ProjectController::class, 'catalog'])->name('aura.opportunities');
     Route::get('/notifications', [NotificationController::class, 'index'])->name('aura.notifications');
     Route::get('/settings/push/devices', [PushSubscriptionController::class, 'index'])->middleware('throttle:notification-state')->name('aura.push.devices');
+    Route::get('/settings/push/reconcile', [PushSubscriptionController::class, 'reconcile'])->middleware('throttle:notification-state')->name('aura.push.reconcile');
     Route::get('/push/public-key', [PushSubscriptionController::class, 'publicKey'])->middleware('throttle:notification-state')->name('aura.push.public-key');
     Route::post('/push/subscriptions', [PushSubscriptionController::class, 'store'])->middleware('throttle:push-register')->name('aura.push.store');
     Route::post('/push/subscriptions/{subscription}/confirm', [PushSubscriptionController::class, 'confirm'])->whereUuid('subscription')->middleware('throttle:push-write')->name('aura.push.confirm');

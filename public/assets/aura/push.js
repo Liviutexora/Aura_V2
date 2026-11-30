@@ -68,7 +68,7 @@
         return new Promise(resolve => {
             const channel = new MessageChannel();
             const timer = setTimeout(() => { channel.port1.close(); resolve(false); }, 2000);
-            channel.port1.onmessage = event => { clearTimeout(timer); channel.port1.close(); resolve(event.data?.version >= 2 && event.data?.enabled === true); };
+            channel.port1.onmessage = event => { clearTimeout(timer); channel.port1.close(); resolve(event.data?.version >= 3 && event.data?.enabled === true); };
             registration.active.postMessage({type:'AURA_PUSH_CAPABILITIES'}, [channel.port2]);
         });
     }

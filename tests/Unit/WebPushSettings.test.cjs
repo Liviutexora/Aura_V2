@@ -13,7 +13,7 @@ function element() {
         append(child) { this.children.push(child); }, replaceChildren() { this.children = []; },
     };
 }
-function settings({state = 'pending', version = 2, expiresIn = 60000, storeFails = false} = {}) {
+function settings({state = 'pending', version = 3, expiresIn = 60000, storeFails = false} = {}) {
     const start = Date.parse('2026-11-30T12:00:00Z');
     let now = start, timerId = 0, permissions = 0;
     const timers = new Map(), requests = [], workerMessages = [], events = new Map(), workerEvents = new Map(), windowEvents = new Map();
@@ -75,6 +75,7 @@ function settings({state = 'pending', version = 2, expiresIn = 60000, storeFails
         visible:async value => { document.hidden = !value; events.get('visibilitychange')(); await flush(); },
         focus:async () => { windowEvents.get('focus')(); await flush(); },
         logout:async () => { events.get('aura:notifications-cleared')(); await flush(); },
+        inboxState:async state => { events.get('aura:notification-state')({detail:state}); await flush(); },
         workerMessage:async (origin = 'https://aura.test') => {
             workerEvents.get('message')({source:{scriptURL:origin + '/sw.js'}, data:{type:'AURA_PUSH_CONFIRMATION', subscription_id:id, binding_id:binding, status:'active'}});
             await flush();
@@ -164,8 +165,26 @@ test('logout stops polling and ignores late worker confirmation', async () => {
 });
 
 test('an old worker cannot start activation until the existing PWA update is accepted', async () => {
-    const page = settings({state:'disabled', version:1}); await page.flush(); await page.click();
+    const page = settings({state:'disabled', version:2}); await page.flush(); await page.click();
     assert.equal(page.nodes.enable.disabled, true);
     assert.equal(page.permissions(), 0);
     assert.equal(page.requests.some(request => request.options.method === 'POST'), false);
+});
+
+test('read state updates are forwarded to the current worker binding and stop after logout', async () => {
+    const page = settings({state:'active'}); await page.flush();
+    await page.inboxState({unread_count:1, state_version:8});
+    let update = page.workerMessages.at(-1);
+    assert.equal(update.type, 'AURA_PUSH_STATE');
+    assert.equal(update.binding_id, binding);
+    assert.equal(update.unread_count, 1);
+    await page.inboxState({unread_count:0, state_version:9});
+    update = page.workerMessages.at(-1);
+    assert.equal(update.type, 'AURA_PUSH_STATE');
+    assert.equal(update.unread_count, 0);
+    assert.equal(update.state_version, 9);
+    await page.logout();
+    const count = page.workerMessages.length;
+    await page.inboxState({unread_count:2, state_version:10});
+    assert.equal(page.workerMessages.length, count);
 });

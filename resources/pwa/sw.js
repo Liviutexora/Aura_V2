@@ -111,6 +111,8 @@ async function offlineResponse() {
 
 const PUSH_ENABLED = __AURA_PUSH_ENABLED__;
 const PUSH_DATABASE = 'aura-push-v1';
+const PUSH_VERSION = 3;
+const BINDING_TIMEOUT = 1000;
 let pushState;
 let pushWork = Promise.resolve();
 
@@ -121,28 +123,49 @@ function serializePush(task) {
 }
 
 async function bindingStore(value = undefined) {
-    try {
-        const database = await new Promise((resolve, reject) => {
-            const request = indexedDB.open(PUSH_DATABASE, 1);
-            request.onupgradeneeded = () => request.result.createObjectStore('state');
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(new Error('binding_storage'));
-        });
-        return await new Promise((resolve, reject) => {
-            const transaction = database.transaction('state', value === undefined ? 'readonly' : 'readwrite');
-            const store = transaction.objectStore('state');
-            const request = value === undefined ? store.get('binding') : (value === null ? store.delete('binding') : store.put(value, 'binding'));
-            let result;
-            request.onsuccess = () => { result = request.result; };
-            transaction.oncomplete = () => { database.close(); resolve(result ?? null); };
-            transaction.onerror = () => { database.close(); reject(new Error('binding_storage')); };
-        });
-    } catch { return null; }
+    return new Promise(resolve => {
+        let database, transaction, finished = false;
+        const finish = (result, abort = false) => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            if (abort) { try { transaction?.abort(); } catch {} }
+            try { database?.close(); } catch {}
+            resolve(result);
+        };
+        const timer = setTimeout(() => finish(undefined, true), BINDING_TIMEOUT);
+        try {
+            const opening = indexedDB.open(PUSH_DATABASE, 1);
+            opening.onblocked = opening.onerror = () => finish(undefined, true);
+            opening.onupgradeneeded = () => {
+                if (finished) { try { opening.transaction?.abort(); } catch {} return; }
+                try { opening.result.createObjectStore('state'); }
+                catch {
+                    try { opening.transaction?.abort(); } catch {}
+                    finish(undefined, true);
+                }
+            };
+            opening.onsuccess = () => {
+                database = opening.result;
+                if (finished) { database.close(); return; }
+                database.onversionchange = () => database.close();
+                try {
+                    transaction = database.transaction('state', value === undefined ? 'readonly' : 'readwrite');
+                    const store = transaction.objectStore('state');
+                    const request = value === undefined ? store.get('binding') : (value === null ? store.delete('binding') : store.put(value, 'binding'));
+                    let result;
+                    request.onsuccess = () => { result = request.result; };
+                    request.onerror = transaction.onerror = transaction.onabort = () => finish(undefined, true);
+                    transaction.oncomplete = () => finish(result ?? null);
+                } catch { finish(undefined, true); }
+            };
+        } catch { finish(undefined, true); }
+    });
 }
 
 async function readBinding() {
     if (pushState === undefined) pushState = await bindingStore();
-    return pushState;
+    return pushState ?? null;
 }
 
 async function saveBinding(value) {
@@ -178,10 +201,60 @@ async function applyPushBadge(state, data) {
     } catch {}
 }
 
+async function pushDeadline(operation, milliseconds) {
+    let timer;
+    try {
+        return await Promise.race([operation, new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('push_timeout')), milliseconds);
+        })]);
+    } finally { clearTimeout(timer); }
+}
+
+function notificationIdentity(notification, binding) {
+    if (!notification.tag?.startsWith('aura-') || notification.tag.startsWith('aura-confirmation-')) return null;
+    const data = notification.data || {};
+    if ((data.source_binding_id || data.binding_id) !== binding) return null;
+    const legacy = /^\/notifications\/([0-9a-f-]{36})\/open$/i.exec(data.url || '');
+    const id = isUuid(data.notification_id) ? data.notification_id : (legacy && isUuid(legacy[1]) ? legacy[1] : null);
+    return id && (notification.tag === 'aura-notification-' + binding + '-' + id || notification.tag === 'aura-' + id) ? id : null;
+}
+
+async function reconcileReadNotifications(state) {
+    try {
+        const notifications = await pushDeadline(self.registration.getNotifications(), 1500);
+        const candidates = notifications.map(notification => ({notification, id:notificationIdentity(notification, state.binding_id)}))
+            .filter(candidate => candidate.id);
+        const ids = [...new Set(candidates.map(candidate => candidate.id))];
+        let latest;
+        for (let offset = 0; offset < ids.length; offset += 50) {
+            const batch = ids.slice(offset, offset + 50);
+            const url = new URL('/settings/push/reconcile', self.location.origin);
+            url.searchParams.set('binding_id', state.binding_id);
+            batch.forEach(id => url.searchParams.append('notification_ids[]', id));
+            const controller = new AbortController();
+            let result;
+            try {
+                result = await pushDeadline((async () => {
+                    const response = await fetch(url.href, {credentials:'same-origin', cache:'no-store', redirect:'error',
+                        signal:controller.signal, headers:{Accept:'application/json'}});
+                    if (!response.ok) throw new Error('push_reconciliation');
+                    return response.json();
+                })(), 4000);
+            } finally { controller.abort(); }
+            if (result?.binding_id !== state.binding_id || !Array.isArray(result.read_ids)
+                || result.read_ids.some(id => !isUuid(id) || !batch.includes(id))) return;
+            const read = new Set(result.read_ids);
+            candidates.filter(candidate => read.has(candidate.id)).forEach(candidate => candidate.notification.close());
+            latest = result;
+        }
+        if (latest) await applyPushBadge(await readBinding(), latest);
+    } catch {}
+}
+
 self.addEventListener('message', event => {
     if (!isPushClient(event.source)) return;
     if (event.data?.type === 'AURA_PUSH_CAPABILITIES') {
-        event.ports[0]?.postMessage({version:2, enabled:PUSH_ENABLED && !RETIRE});
+        event.ports[0]?.postMessage({version:PUSH_VERSION, enabled:PUSH_ENABLED && !RETIRE});
         return;
     }
     event.waitUntil(serializePush(async () => {
@@ -192,7 +265,10 @@ self.addEventListener('message', event => {
         if (data.type === 'AURA_PUSH_BIND' && isUuid(data.binding_id)) {
             if (state?.binding_id !== data.binding_id) await saveBinding({binding_id:data.binding_id, version:0});
         }
-        if (data.type === 'AURA_PUSH_STATE' && state?.binding_id === data.binding_id) await applyPushBadge(state, data);
+        if (data.type === 'AURA_PUSH_STATE' && state?.binding_id === data.binding_id) {
+            await applyPushBadge(state, data);
+            await reconcileReadNotifications(state);
+        }
     }));
 });
 
@@ -229,13 +305,18 @@ self.addEventListener('push', event => {
             && isUuid(data.subscription_id) && /^[0-9a-f]{64}$/.test(data.challenge || '');
         let url = '/notifications';
         const notificationId = valid && data.type === 'notification' && isUuid(data.notification_id) ? data.notification_id : null;
+        const candidateId = data?.schema_version === 1 && data.type === 'notification' && isUuid(data.notification_id) ? data.notification_id : null;
+        const candidateBinding = data?.schema_version === 1 && isUuid(data.binding_id) ? data.binding_id : null;
         if (notificationId && data.url === '/notifications/' + notificationId + '/open') url = data.url;
         if (challenge) url = '/settings';
         await self.registration.showNotification('AURA', {
             body:challenge ? 'Se activează notificările AURA.' : 'Ai o notificare nouă în AURA.',
             icon:'/assets/aura/pwa/icon-192.png', badge:'/assets/aura/pwa/icon-192.png',
-            tag:notificationId ? 'aura-' + notificationId : 'aura-generic',
-            data:{url, binding_id: valid || challenge ? data.binding_id : null},
+            tag:challenge ? 'aura-confirmation-' + data.binding_id : (candidateId && candidateBinding
+                ? 'aura-notification-' + candidateBinding + '-' + candidateId
+                : 'aura-generic-' + (self.crypto?.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2))),
+            data:{url, binding_id: valid || challenge ? data.binding_id : null,
+                notification_id:challenge ? null : candidateId, source_binding_id:candidateId ? candidateBinding : null},
         });
         if (notificationId) await applyPushBadge(state, data);
         if (challenge) {

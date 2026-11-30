@@ -6,6 +6,7 @@ use App\Http\Requests\RegisterPushSubscriptionRequest;
 use App\Models\NotificationPreference;
 use App\Models\PushSubscription;
 use App\Models\User;
+use App\Services\NotificationService;
 use App\Services\PushSubscriptionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -13,6 +14,30 @@ use Illuminate\Support\Facades\DB;
 
 class PushSubscriptionController extends Controller
 {
+    public function reconcile(Request $request, PushSubscriptionService $push, NotificationService $notifications): JsonResponse
+    {
+        $push->requireConfigured();
+        $data = $request->validate([
+            'binding_id' => ['required', 'uuid'],
+            'notification_ids' => ['required', 'array', 'min:1', 'max:50'],
+            'notification_ids.*' => ['required', 'uuid', 'distinct'],
+        ]);
+
+        return DB::transaction(function () use ($request, $push, $notifications, $data): JsonResponse {
+            $user = User::lockForUpdate()->findOrFail($request->user()->id);
+            $device = PushSubscription::where('user_id', $user->id)->where('binding_id', $data['binding_id'])->lockForUpdate()->firstOrFail();
+            abort_unless($push->currentSession($device, $user, $request->session()->getId()) && $push->eligible($device, $user), 409);
+            $preference = $notifications->preference($user);
+
+            return response()->json([
+                'binding_id' => $device->binding_id,
+                'read_ids' => $user->notifications()->whereIn('id', $data['notification_ids'])->whereNotNull('read_at')->pluck('id')->all(),
+                'state_version' => $preference->state_version,
+                'unread_count' => $user->unreadNotifications()->count(),
+            ]);
+        }, 3);
+    }
+
     public function index(Request $request, PushSubscriptionService $service): JsonResponse
     {
         $devices = PushSubscription::where('user_id', $request->user()->id)
