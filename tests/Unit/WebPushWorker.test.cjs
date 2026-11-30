@@ -98,6 +98,9 @@ test('regular worker bypasses JSON and notification center navigation', async ()
     for (const request of [
         {url:'https://aura.test/notifications/count', method:'GET', mode:'cors'},
         {url:'https://aura.test/notifications', method:'GET', mode:'navigate'},
+        {url:'https://aura.test/resources', method:'GET', mode:'navigate'},
+        {url:'https://aura.test/resources/22345678-1234-4234-8234-123456789abc/view', method:'GET', mode:'navigate'},
+        {url:'https://aura.test/resources/22345678-1234-4234-8234-123456789abc/download', method:'GET', mode:'navigate'},
         {url:'https://aura.test/push/subscriptions', method:'POST', mode:'cors'},
     ]) await sw.dispatch('fetch', {request, respondWith() { intercepted = true; }});
     assert.equal(intercepted, false);

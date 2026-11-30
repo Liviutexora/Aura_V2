@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AdminRoleController;
 use App\Http\Controllers\Admin\NotificationCampaignController;
 use App\Http\Controllers\Admin\ProjectCatalogController;
 use App\Http\Controllers\Admin\ProjectOperationsController;
+use App\Http\Controllers\Admin\ResourceDocumentController;
 use App\Http\Controllers\Admin\SubscriptionAdminController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\AuthController;
@@ -70,6 +71,9 @@ Route::prefix('admin')->name('aura.admin.')->middleware(['auth', 'active', 'admi
 });
 
 Route::prefix('admin')->name('aura.admin.')->middleware(['auth', 'active', 'super_admin', 'verified:aura.verify-email'])->group(static function () use ($auraAdminDemoRoutePattern, $loadAuraAdminDemo) {
+    Route::get('/resources', [ResourceDocumentController::class, 'index'])->name('resources');
+    Route::post('/resources', [ResourceDocumentController::class, 'store'])->middleware('throttle:10,1')->name('resources.store');
+    Route::delete('/resources/{document}', [ResourceDocumentController::class, 'destroy'])->whereUuid('document')->middleware('throttle:10,1')->name('resources.destroy');
     Route::get('/admin-roles', [AdminRoleController::class, 'index'])->name('admin-roles');
     Route::get('/users/{user}/admin-role', [AdminRoleController::class, 'edit'])->whereNumber('user')->name('admin-roles.edit');
     Route::post('/users/{user}/admin-role', [AdminRoleController::class, 'store'])->whereNumber('user')->middleware('throttle:admin-role-change')->name('admin-roles.store');

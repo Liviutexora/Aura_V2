@@ -43,6 +43,11 @@
         "target"
       ],
       [
+        "resources",
+        "Resurse",
+        "folder"
+      ],
+      [
         "categories",
         "Categorii & eligibilitate",
         "folder"

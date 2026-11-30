@@ -9,6 +9,7 @@ use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\PwaController;
 use App\Http\Controllers\ReferralController;
+use App\Http\Controllers\ResourceDocumentController;
 use App\Http\Controllers\SubscriptionController;
 use Illuminate\Support\Facades\Route;
 
@@ -24,6 +25,9 @@ Route::middleware(['auth', 'active', 'verified:aura.verify-email'])->group(funct
 Route::middleware(['auth', 'active', 'verified:aura.verify-email'])->group(function (): void {
     Route::get('/opportunities', [ProjectController::class, 'catalog'])->name('aura.opportunities');
     Route::get('/notifications', [NotificationController::class, 'index'])->name('aura.notifications');
+    Route::get('/resources', [ResourceDocumentController::class, 'index'])->name('aura.resources');
+    Route::get('/resources/{document}/view', [ResourceDocumentController::class, 'show'])->whereUuid('document')->name('aura.resources.show');
+    Route::get('/resources/{document}/download', [ResourceDocumentController::class, 'download'])->whereUuid('document')->name('aura.resources.download');
     Route::get('/settings/push/devices', [PushSubscriptionController::class, 'index'])->middleware('throttle:notification-state')->name('aura.push.devices');
     Route::get('/settings/push/reconcile', [PushSubscriptionController::class, 'reconcile'])->middleware('throttle:notification-state')->name('aura.push.reconcile');
     Route::get('/push/public-key', [PushSubscriptionController::class, 'publicKey'])->middleware('throttle:notification-state')->name('aura.push.public-key');

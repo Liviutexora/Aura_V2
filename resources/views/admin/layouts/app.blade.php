@@ -13,7 +13,7 @@
 @include('admin.components.topbar')
 @include('admin.components.sidebar')
 @endif
-<main class="admin-main {{ ($minimalAdmin ?? false) ? 'aura-minimal-admin' : '' }}"><div class="crumb"><span>Aura Admin / {{ $pageTitle ?? 'Administrare' }}</span><span class="demo">{{ ($minimalAdmin ?? false) ? 'ACCES LIMITAT' : (($auraAdminDemo ?? false) ? 'DATE ȘI ACȚIUNI DEMO' : (($projectAdmin ?? false) || ($realPlanForm ?? false) || ($roleManagement ?? false) || in_array($demoPage ?? '', ['subscriptions', 'promo-codes'], true) ? 'DATE REALE' : 'DATE REALE · DOAR CITIRE')) }}</span></div>
+<main class="admin-main {{ ($minimalAdmin ?? false) ? 'aura-minimal-admin' : '' }}"><div class="crumb"><span>Aura Admin / {{ $pageTitle ?? 'Administrare' }}</span><span class="demo">{{ ($minimalAdmin ?? false) ? 'ACCES LIMITAT' : (($auraAdminDemo ?? false) ? 'DATE ȘI ACȚIUNI DEMO' : (($projectAdmin ?? false) || ($realPlanForm ?? false) || ($roleManagement ?? false) || ($resourceLibrary ?? false) || in_array($demoPage ?? '', ['subscriptions', 'promo-codes'], true) ? 'DATE REALE' : 'DATE REALE · DOAR CITIRE')) }}</span></div>
 @if($projectAdmin ?? false)
 @if(session('status'))<div class="admin-notice" role="status">{{ session('status') }}</div>@endif
 @if($errors->any())<div class="admin-notice error-state" role="alert">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
@@ -26,6 +26,7 @@
 <script>window.AURA_ADMIN_ASSET_BASE = @json(asset('assets/admin')); window.AURA_ADMIN_INITIAL_ROUTE = @json($demoPage ?? 'dashboard'); window.AURA_ADMIN_SERVER_RENDERED = @json($auraAdminServerRendered ?? false); window.AURA_ADMIN_DEMO = @json($auraAdminDemo ?? false); window.AURA_USER_DASHBOARD_URL = @json(route('aura.dashboard'));</script>
 @php
 $adminRealRouteMap = [
+    'resources' => ['index' => route('aura.admin.resources')],
     'notifications' => ['index' => route('aura.admin.notifications'), 'create' => route('aura.admin.notifications.create'), 'show' => route('aura.admin.notifications.show', ['campaign' => '__AURA_RECORD__'])],
     'delivery-log' => ['index' => route('aura.admin.delivery-log')],
     'subscriptions' => ['index' => route('aura.admin.subscriptions')],
