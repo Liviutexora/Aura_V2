@@ -146,3 +146,20 @@ This project has domain-specific skills available in `**/skills/**`. You MUST ac
 - Run `vendor/bin/phpunit` to call the test runner directly. It accepts the same file path and `--filter=testName` arguments.
 
 </laravel-boost-guidelines>
+ 
+ ## Filosofia fundamentală AURA
+
+Înainte de proiectarea, implementarea sau modificarea
+funcționalităților care afectează modelul de business,
+consultă documentul AURA_FILOSOFIA.md.
+
+Soluțiile propuse trebuie să respecte principiile
+fundamentale ale AURA: profitabilitate, disciplină,
+reciprocitate, exclusivitate, integritate, reputație
+și dezvoltare continuă.
+
+Diferențiază deciziile aprobate de propunerile strategice.
+Nu implementa propunerile neaprobate fără autorizare.
+
+Semnalează orice contradicție între funcționalitatea
+solicitată și filosofia AURA.
